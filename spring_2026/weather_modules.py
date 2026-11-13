@@ -1122,7 +1122,7 @@ Input:
                  components of the wind, respectively.
 
    lats(lats) : latitude vector
-   lons(lons) : longitude array
+   lons(lons) : longitude vector
 
 Output:
 
@@ -1251,7 +1251,7 @@ Input:
 
 
    lats(lats) : latitude vector
-   lons(lons) : longitude array
+   lons(lons) : longitude vector
 
 
 Output: 
@@ -1281,6 +1281,68 @@ Output:
     thermal_wind_v = (9.81/f)*dthickdx
 
     return thermal_wind_u, thermal_wind_v
+
+import numpy as np
+
+def thermal_wind_isobaric_latlon(T, lat, lon, p, R=287.0, Omega=7.2921e-5, a=6371000.0):
+    """
+    Compute thermal wind (vertical shear of geostrophic wind)
+    on a latitude–longitude grid.
+
+    Parameters
+    ----------
+    T : ndarray (nz, ny, nx)
+        Temperature (K)
+    lat : ndarray (ny,)
+        Latitude in degrees
+    lon : ndarray (nx,)
+        Longitude in degrees
+    p : ndarray (nz,)
+        Pressure levels (Pa)
+    R : float
+        Gas constant for dry air
+    Omega : float
+        Earth's rotation rate (rad/s)
+    a : float
+        Earth's radius (m)
+
+    Returns
+    -------
+    du_dlnp : ndarray (nz, ny, nx)
+        Zonal thermal wind (∂u/∂ln p)
+    dv_dlnp : ndarray (nz, ny, nx)
+        Meridional thermal wind (∂v/∂ln p)
+    """
+
+    # Convert to radians
+    lat_rad = np.deg2rad(lat)
+    lon_rad = np.deg2rad(lon)
+
+    # Grid spacing in radians
+    dphi = np.gradient(lat_rad)
+    dlambda = np.gradient(lon_rad)
+
+    # Coriolis parameter
+    f = 2 * Omega * np.sin(lat_rad)  # (ny,)
+    f = f[:, None]  # expand to (ny,1)
+
+    # Avoid division near equator
+    f = np.where(np.abs(f) < 1e-5, np.nan, f)
+
+    # Compute temperature gradients
+    dT_dphi = np.gradient(T, axis=1) / dphi[None, :, None]
+    dT_dlambda = np.gradient(T, axis=2) / dlambda[None, None, :]
+
+    # Convert to physical space
+    dT_dy = dT_dphi / a
+    dT_dx = dT_dlambda / (a * np.cos(lat_rad)[None, :, None])
+
+    # Thermal wind components
+    du_dlnp = -(R / f)[None, :, :] * dT_dy
+    dv_dlnp = (R / f)[None, :, :] * dT_dx
+
+    return du_dlnp, dv_dlnp
+
 
 def eliassen_palm_flux_sphere(geop,theta,lats,lons,levs):
     """
@@ -1849,6 +1911,521 @@ def bootstrap_twosamps(data1,data2,boot_num,alpha):
         ci_limits_out = [ci_upper,ci_lower]  
     return boot_means,ci_limits_out
 
+
+
+def qg_omega_solver(f0, sigma, dx, dy, dp, zeta_adv, temp_adv, max_iter=500, tol=1e-6):
+    """
+    Solve QG omega equation using iterative relaxation.
+
+    Parameters:
+    -----------
+    f0 : float
+        Coriolis parameter (constant)
+    sigma : float
+        Static stability parameter
+    dx, dy : float
+        Horizontal grid spacing (m)
+    dp : float
+        Pressure spacing (Pa)
+    zeta_adv : 3D array
+        Differential vorticity advection term
+    temp_adv : 3D array
+        Temperature advection term
+    max_iter : int
+        Maximum iterations
+    tol : float
+        Convergence tolerance
+
+    Returns:
+    --------
+    omega : 3D array
+        Vertical motion (Pa/s)
+    """
+
+    nz, ny, nx = zeta_adv.shape
+    omega = np.zeros_like(zeta_adv)
+
+    # Forcing term (simplified QG forcing)
+    forcing = f0 * zeta_adv + (1.0 / sigma) * temp_adv
+
+    # Finite-difference coefficients
+    dx2 = dx**2
+    dy2 = dy**2
+    dp2 = dp**2
+    coef = 2/dx2 + 2/dy2 + f0**2/dp2
+
+    for iteration in range(max_iter):
+        omega_old = omega.copy()
+
+        # Update interior points
+        for k in range(1, nz-1):
+            for j in range(1, ny-1):
+                for i in range(1, nx-1):
+
+                    laplacian_xy = (
+                        (omega[k, j, i+1] + omega[k, j, i-1]) / dx2 +
+                        (omega[k, j+1, i] + omega[k, j-1, i]) / dy2
+                    )
+
+                    vertical_term = (
+                        f0**2 * (omega[k+1, j, i] + omega[k-1, j, i]) / dp2
+                    )
+
+                    omega[k, j, i] = (
+                        (laplacian_xy + vertical_term - forcing[k, j, i])
+                        / coef
+                    )
+
+        # Convergence check
+        error = np.max(np.abs(omega - omega_old))
+        if error < tol:
+            print(f"Converged in {iteration} iterations")
+            break
+
+    return omega
+
+
+def compute_qg_forcing(u, v, T, f0, p, dx, dy, dp, R=287.0):
+    """
+    Compute QG omega equation forcing terms.
+
+    Parameters:
+    -----------
+    u, v : 3D arrays (nz, ny, nx)
+        Geostrophic wind components (m/s)
+    T : 3D array
+        Temperature (K)
+    f0 : float
+        Coriolis parameter (s^-1)
+    p : 1D array
+        Pressure levels (Pa)
+    dx, dy : float
+        Horizontal grid spacing (m)
+    dp : float
+        Pressure spacing (Pa)
+    R : float
+        Gas constant for dry air (default 287 J/kg/K)
+
+    Returns:
+    --------
+    forcing : 3D array
+        Total QG forcing term
+    vort_adv_term : 3D array
+        Differential vorticity advection term
+    temp_adv_term : 3D array
+        Laplacian of temperature advection term
+    """
+
+    nz, ny, nx = u.shape
+
+    # --- helper derivatives ---
+    def d_dx(F):
+        return (np.roll(F, -1, axis=2) - np.roll(F, 1, axis=2)) / (2 * dx)
+
+    def d_dy(F):
+        return (np.roll(F, -1, axis=1) - np.roll(F, 1, axis=1)) / (2 * dy)
+
+    def d_dp(F):
+        return (np.roll(F, -1, axis=0) - np.roll(F, 1, axis=0)) / (2 * dp)
+
+    def laplacian(F):
+        return (
+            (np.roll(F, -1, axis=2) - 2*F + np.roll(F, 1, axis=2)) / dx**2 +
+            (np.roll(F, -1, axis=1) - 2*F + np.roll(F, 1, axis=1)) / dy**2
+        )
+
+    # --- geostrophic relative vorticity ---
+    zeta = d_dx(v) - d_dy(u)
+
+    # --- horizontal gradients ---
+    dzeta_dx = d_dx(zeta)
+    dzeta_dy = d_dy(zeta)
+    dT_dx = d_dx(T)
+    dT_dy = d_dy(T)
+
+    # --- advection terms ---
+    vort_adv = -u * dzeta_dx - v * dzeta_dy
+    temp_adv = -u * dT_dx - v * dT_dy
+
+    # --- Term 1: differential vorticity advection ---
+    vort_adv_term = -f0 * d_dp(vort_adv)
+
+    # --- Term 2: Laplacian of temperature advection ---
+    # Expand pressure to 3D for broadcasting
+    p_3d = p[:, None, None]
+    temp_adv_term = (R / p_3d) * laplacian(temp_adv)
+
+    # --- Total forcing ---
+    forcing = vort_adv_term + temp_adv_term
+
+    return forcing, vort_adv_term, temp_adv_term
+
+def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, a=6.371e6):
+    """
+    Compute QG omega equation forcing on a latitude/longitude grid.
+
+    Parameters:
+    -----------
+    u, v : 3D arrays (nz, ny, nx)
+        Geostrophic wind components (m/s)
+    T : 3D array
+        Temperature (K)
+    lat : 1D array (ny)
+        Latitude (degrees)
+    lon : 1D array (nx)
+        Longitude (degrees)
+    p : 1D array (nz)
+        Pressure (Pa)
+    f0 : float
+        Reference Coriolis parameter
+    dp : float
+        Pressure spacing (Pa)
+    R : float
+        Gas constant (default 287 J/kg/K)
+    a : float
+        Earth radius (m)
+
+    Returns:
+    --------
+    forcing: 3D array of RHS of the traditional form of Omega Equation
+    vort_adv_term: 3D array of differential vorticity advection term of the traditional form of Omega Equation
+    temp_adv_term: 3D array of the temperature advection term of the traditional form of Omega Equation
+    sutcliffe_trenberth_term: 3D array of the advection of absolute vertical vorticity by the thermal wind term of the Sutcliffe-Trenberth Omega Equation
+    Qvec_forcing: 3D array of the rhs of the Q-vector form of the Omega Equation
+    Qx, Qy: 3D arrays of the Q-vectors
+    sigma: 3D array of the sigma term in the QG Omega Equations
+    """
+
+    lat_rad = np.deg2rad(lat)
+    lon_rad = np.deg2rad(lon)
+
+    dphi = np.gradient(lat_rad)        # (ny)
+    dlambda = np.gradient(lon_rad)     # (nx)
+        
+    cosphi = np.cos(lat_rad)
+
+    nz, ny, nx = u.shape
+
+    # Coriolis parameter
+    omeg_e = (2*np.pi) / (24*3600)
+    fvec = 2.*omeg_e*np.sin(lat_rad)
+
+    # Expand metrics
+    #cosphi_2d = cosphi[:, None]
+    # 1. Expand to (1, x, 1)
+    expanded = np.expand_dims(cosphi, axis=(0, 2)) # Shape: (1, 1, x)
+    # 2. Tile to (z, y, x)
+    cosphi_2d = np.tile(expanded, (nz, 1, nx)) # Shape: (nz, nx, ny)
+    
+    # 1. Expand to (1, 1, x)
+    expanded2 = np.expand_dims(dlambda, axis=(0, 1)) # Shape: (1, 1, x)
+    # 2. Tile to (z, y, x)
+    dlambda_3d = np.tile(expanded2, (nz, ny, 1)) # Shape: (nz, ny, nx)
+
+    # 1. Expand to (1, 1, x)
+    expanded3 = np.expand_dims(dphi, axis=(0, 2)) # Shape: (1, x, 1)
+    # 2. Tile to (z, y, x)
+    dphi_3d = np.tile(expanded3, (nz, 1, nx)) # Shape: (nz, ny, nx)   
+
+    expanded4 = np.expand_dims(fvec, axis=(0, 2)) # Shape: (1, 1, x)
+    f = np.tile(expanded4, (nz, 1, nx)) # Shape: (nz, nx, ny)
+    
+    dp3d = np.zeros_like(T).astype('f')
+    for kk in range(0,nz):
+        dp3d[kk,:,:] = dp[kk]
+
+    # --- helper derivative operators ---
+    def d_dx(F):
+        """Zonal derivative (accounting for cos(phi))"""
+        return (np.roll(F, -1, axis=2) - np.roll(F, 1, axis=2)) / (
+            2 * a * cosphi_2d * dlambda_3d
+        )
+
+    def d_dy(F):
+        """Meridional derivative"""
+        return (np.roll(F, -1, axis=1) - np.roll(F, 1, axis=1)) / (
+            2 * a * dphi_3d
+        )
+
+    def d_dp(F):
+        return (np.roll(F, -1, axis=0) - np.roll(F, 1, axis=0)) / (2 * dp3d)
+
+    def laplacian(F, lat, lon):
+    	"""
+    	Horizontal spherical Laplacian
+	
+    	Parameters
+    	----------
+    	F : ndarray (nz, ny, nx)
+    	lat : ndarray (ny,)
+        	latitude in degrees
+    	lon : ndarray (nx,)
+        	longitude in degrees
+    	"""
+
+    	a = 6371200.0
+
+    	lat_rad = np.deg2rad(lat)
+    	lon_rad = np.deg2rad(lon)
+
+    	dphi = np.mean(np.diff(lat_rad))
+    	dlambda = np.mean(np.diff(lon_rad))
+
+    	cosphi = np.cos(lat_rad)
+
+    	cosphi_3d = cosphi[None, :, None]
+
+    	# zonal piece
+    	d2_dlambda2 = (
+        	np.roll(F, -1, axis=2)
+        	- 2.0 * F
+        	+ np.roll(F, 1, axis=2)
+    	) / dlambda**2
+
+    	zonal_term = d2_dlambda2 / (a**2 * cosphi_3d**2)
+
+    	# meridional piece
+    	dF_dphi = np.gradient(F, dphi, axis=1)
+
+    	mer_flux = cosphi_3d * dF_dphi
+
+    	d_mer_flux_dphi = np.gradient(
+        	mer_flux, dphi, axis=1
+    	)
+
+    	meridional_term = (
+        	d_mer_flux_dphi
+        	/ (a**2 * cosphi_3d)
+    	)
+
+    	return zonal_term + meridional_term
+
+    def ddlambda(field, dlambda):
+        return np.gradient(field, axis=2) / dlambda[None, None, :]
+
+    def ddphi(field, dphi):
+        return np.gradient(field, axis=1) / dphi[None, :, None]
+
+    def q_divergence(Qx, Qy, lat, dlambda, dphi, a):
+        lat_rad = np.deg2rad(lat)
+        cosphi = np.cos(lat_rad)
+
+        dQx_dlambda = ddlambda(Qx, dlambda)
+        dQycos_dphi = ddphi(Qy * cosphi[None, :, None], dphi)
+
+        divQ = (
+            dQx_dlambda / (a * cosphi[None, :, None])
+            + dQycos_dphi / (a * cosphi[None, :, None])
+        )
+
+        return divQ
+
+   
+   # --- vorticity ---
+    zeta = d_dx(v) - d_dy(u)
+
+    # --- gradients ---
+    dzeta_dx = d_dx(zeta)
+    dzeta_dy = d_dy(zeta+f)
+
+    dT_dx = d_dx(T)
+    dT_dy = d_dy(T)
+
+    # --- advection ---
+    vort_adv = -u * dzeta_dx - v * dzeta_dy
+    temp_adv = -u * dT_dx - v * dT_dy
+
+
+    # --- forcing terms ---
+    vort_adv_term = -f0 * d_dp(vort_adv)
+   
+
+    p_3d = np.zeros_like(T).astype('f')
+    for kk in range(0,nz):
+        p_3d[kk,:,:] = p[kk]
+    
+    var1 = temp_adv
+    var2 = np.array(cosphi_2d).astype('f')
+    var3 = np.array(dlambda_3d).astype('f')
+    d2_dx2 = (
+            np.roll(var1, -1, axis=2) - 2*var1 + np.roll(var1, 1, axis=2)
+     ) / (a**2 * var2**2 * var3**2)  
+    
+    #temp_adv_term = (R / p_3d) * d2_dx2 
+    temp_adv_term = (R / p_3d) * laplacian(temp_adv,lat,lon)
+    
+    theta = T * (100000. / p_3d) ** 0.286
+    dln_theta_dp = d_dp(np.log(theta))
+
+    # Compute sigma
+    sigma = - (R * T / p_3d) * dln_theta_dp
+    
+    vort_adv_term = vort_adv_term/sigma
+    temp_adv_term = temp_adv_term/sigma
+    forcing = vort_adv_term + temp_adv_term
+    
+    thickness = np.array(thickness).astype('f')
+    
+    du_dlndp, dv_dlndp = thermal_wind_isobaric_latlon(T, lat, lon, p, R=287.0, Omega=7.2921e-5, a=6371000.0)
+    dudp = du_dlndp/p_3d
+    dvdp = dv_dlndp/p_3d
+
+    # Sutcliffe-Trenberth forcing
+    thermalwind_adv = 2.*(dudp * dzeta_dx + dvdp * dzeta_dy)
+    sutcliffe_trenberth_term = (f0/sigma)*thermalwind_adv
+    
+    # Q-vector forcing
+    dudlambda = ddlambda(u, dlambda)
+    dudphi = ddphi(u, dphi)
+    
+    dvdlambda = ddlambda(v, dlambda)
+    dvdphi = ddphi(v, dphi)
+
+    dTdlambda = ddlambda(T, dlambda)
+    dTdphi = ddphi(T, dphi)
+
+    dudx = dudlambda / (a * cosphi[None, :, None])
+    dudy = dudphi / a
+    
+    dvdx = dvdlambda / (a * cosphi[None, :, None])
+    dvdy = dvdphi / a
+
+    dTdx = dTdlambda / (a * cosphi[None, :, None])
+    dTdy = dTdphi / a
+
+    Qx = -(R / p_3d) * (dudx * dTdx + dvdx * dTdy)
+    Qy = -(R / p_3d) * (dudy * dTdx + dvdy * dTdy)
+    
+    divQ = q_divergence(Qx, Qy, lat, dlambda, dphi, a)
+    Qvec_forcing = 2/sigma * divQ
+
+
+    return forcing, vort_adv_term, temp_adv_term, sutcliffe_trenberth_term, Qvec_forcing, Qx, Qy, sigma, temp_adv, vort_adv
+
+def compute_qg_HeightTendency_latlon(u, v, T, lat, lon, p, f0, dp, R=287.0, a=6.371e6):
+    """
+    Compute QG Height Tendency equation terms on a latitude/longitude grid.
+
+    Parameters:
+    -----------
+    u, v : 3D arrays (nz, ny, nx)
+        Geostrophic wind components (m/s)
+    T : 3D array
+        Temperature (K)
+    lat : 1D array (ny)
+        Latitude (degrees)
+    lon : 1D array (nx)
+        Longitude (degrees)
+    p : 1D array (nz)
+        Pressure (Pa)
+    f0 : float
+        Reference Coriolis parameter
+    dp : float
+        Pressure spacing (Pa)
+    R : float
+        Gas constant (default 287 J/kg/K)
+    a : float
+        Earth radius (m)
+
+    Returns:
+    --------
+    forcing: 3D array of RHS of the traditional form of Omega Equation
+    vort_adv_term: 3D array of differential vorticity advection term of the traditional form of Omega Equation
+    temp_adv_term: 3D array of the temperature advection term of the traditional form of Omega Equation
+    sutcliffe_trenberth_term: 3D array of the advection of absolute vertical vorticity by the thermal wind term of the Sutcliffe-Trenberth Omega Equation
+    Qvec_forcing: 3D array of the rhs of the Q-vector form of the Omega Equation
+    Qx, Qy: 3D arrays of the Q-vectors
+    sigma: 3D array of the sigma term in the QG Omega Equations
+    """
+
+    lat_rad = np.deg2rad(lat)
+    lon_rad = np.deg2rad(lon)
+
+    dphi = np.gradient(lat_rad)        # (ny)
+    dlambda = np.gradient(lon_rad)     # (nx)
+        
+    cosphi = np.cos(lat_rad)
+
+    nz, ny, nx = u.shape
+
+    # Coriolis parameter
+    omeg_e = (2*np.pi) / (24*3600)
+    fvec = 2.*omeg_e*np.sin(lat_rad)
+
+    # Expand metrics
+    #cosphi_2d = cosphi[:, None]
+    # 1. Expand to (1, x, 1)
+    expanded = np.expand_dims(cosphi, axis=(0, 2)) # Shape: (1, 1, x)
+    # 2. Tile to (z, y, x)
+    cosphi_2d = np.tile(expanded, (nz, 1, nx)) # Shape: (nz, nx, ny)
+    
+    # 1. Expand to (1, 1, x)
+    expanded2 = np.expand_dims(dlambda, axis=(0, 1)) # Shape: (1, 1, x)
+    # 2. Tile to (z, y, x)
+    dlambda_3d = np.tile(expanded2, (nz, ny, 1)) # Shape: (nz, ny, nx)
+
+    # 1. Expand to (1, 1, x)
+    expanded3 = np.expand_dims(dphi, axis=(0, 2)) # Shape: (1, x, 1)
+    # 2. Tile to (z, y, x)
+    dphi_3d = np.tile(expanded3, (nz, 1, nx)) # Shape: (nz, ny, nx)   
+
+    expanded4 = np.expand_dims(fvec, axis=(0, 2)) # Shape: (1, 1, x)
+    f = np.tile(expanded4, (nz, 1, nx)) # Shape: (nz, nx, ny)
+    
+    dp3d = np.zeros_like(T).astype('f')
+    for kk in range(0,nz):
+        dp3d[kk,:,:] = dp[kk]
+
+    # --- helper derivative operators ---
+    def d_dx(F):
+        """Zonal derivative (accounting for cos(phi))"""
+        return (np.roll(F, -1, axis=2) - np.roll(F, 1, axis=2)) / (
+            2 * a * cosphi_2d * dlambda_3d
+        )
+
+    def d_dy(F):
+        """Meridional derivative"""
+        return (np.roll(F, -1, axis=1) - np.roll(F, 1, axis=1)) / (
+            2 * a * dphi_3d
+        )
+
+    def d_dp(F):
+        return (np.roll(F, -1, axis=0) - np.roll(F, 1, axis=0)) / (2 * dp3d)
+
+  
+    p_3d = np.zeros_like(T).astype('f')
+    for kk in range(0,nz):
+        p_3d[kk,:,:] = p[kk]
+   
+   # --- vorticity ---
+    zeta = d_dx(v) - d_dy(u)
+
+    # --- gradients ---
+    dzeta_dx = d_dx(zeta)
+    dzeta_dy = d_dy(zeta+f)
+
+    dT_dx = d_dx(T)
+    dT_dy = d_dy(T)
+
+    # --- advection ---
+    vort_adv = -u * dzeta_dx - v * dzeta_dy
+    temp_adv = -u * dT_dx - v * dT_dy
+
+    theta = T * (100000. / p_3d) ** 0.286
+    dln_theta_dp = d_dp(np.log(theta))
+
+    # --- sigma ---
+    sigma = - (R * T / p_3d) * dln_theta_dp
+   
+    # --- forcing terms ---
+    tcoef = (R * (f0**2))/(sigma*p_3d)
+    diff_temp_adv_term = d_dp(-tcoef*temp_adv)
+    vort_adv_term = f0*vort_adv
+    
+    forcing = diff_temp_adv_term + vort_adv_term
+
+    return forcing, vort_adv_term, diff_temp_adv_term, sigma
+
 def compute_deformation(u, v, lat, lon):
     """
     Compute deformation components and vorticity from 2D winds.
@@ -2008,4 +2585,41 @@ if __name__ == "__main__":
     # print stats
     print("D min/max:", float(results['D'].min()), float(results['D'].max()))
     print("zeta min/max:", float(results['zeta'].min()), float(results['zeta'].max()))
-    
+
+
+def find_tropopause(z, T):
+    """
+    Parameters
+    ----------
+    z : altitude (km)
+    T : temperature (degC)
+
+    Returns
+    -------
+    tropopause altitude (km)
+    """
+
+    # sort upward
+    idx = np.argsort(z)
+    z = z[idx]
+    T = T[idx]
+
+    # lapse rate (K/km)
+    lapse = -np.gradient(T, z)
+
+    for i in range(len(z)):
+
+        if lapse[i] <= 2.0:
+
+            # points within 2 km above
+            mask = (z >= z[i]) & (z <= z[i] + 2.0)
+
+            if np.any(mask):
+
+                mean_lapse = np.mean(lapse[mask])
+
+                if mean_lapse <= 2.0:
+                    return z[i]
+
+    return np.nan
+
