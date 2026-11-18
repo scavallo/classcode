@@ -2260,8 +2260,8 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
     # Compute sigma
     sigma = - (R * T / p_3d) * dln_theta_dp
     
-    vort_adv_term = vort_adv_term/sigma
-    temp_adv_term = temp_adv_term/sigma
+    #vort_adv_term = vort_adv_term/sigma
+    #temp_adv_term = temp_adv_term/sigma
     forcing = vort_adv_term + temp_adv_term
     
     thickness = np.array(thickness).astype('f')
