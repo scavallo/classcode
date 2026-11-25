@@ -584,12 +584,7 @@ def gradient_cartesian(f, *varargs):
        dfdy = dfdy/dy
        dfdx = dfdx/dx
 
-       nzz = np.shape(levs)
-       
-       if not nzz:
-          nzz=0
-
-       if nzz>1:
+       if np.ndim(levs) > 0 and np.size(levs) > 1:
            zin = levs
            dz = np.zeros_like(zin).astype(otype)
            dz[1:-1] = (zin[2:] - zin[:-2])/2
@@ -1211,35 +1206,69 @@ Output:
 
     return vert_vort
 
-def thermal_wind_cartesian(thickness_in, lats, deltax, deltay):
-    
-    '''Calculate the thermal wind on a cartesian grid
+def thermal_wind_cartesian(
+        T,
+        lats,
+        dx,
+        dy,
+        R=287.0,
+        Omega=7.2921e-5):
+    """
+    Compute thermal-wind shear on a Cartesian grid.
 
-    Input: thickness_in(deltax, deltay) : 2 dimensional geopotential height thickness array
-    deltax     : horizontal x grid spacing in meters
-    deltay     : horiztional y grid spacing in meters
-    lats       : 2D latitude array used for calculating coriolis parameter
-    Output: thermal_wind_u(lats,lons), thermal_wind_v(lats,lons): Two dimensional arryas of u and v wind
-    '''
-    sh = np.shape(thickness_in)
-    n = len(sh)
+    Equivalent to thermal_wind_isobaric_latlon().
 
-    # Smooth the thicknesses
-    thickness_in = ndimage.gaussian_filter(thickness_in,0.75)
+    Parameters
+    ----------
+    T : ndarray (nz,ny,nx)
+        Temperature (K)
 
-    if n == 2:    
-        dthickdy,dthickdx = gradient_cartesian(thickness_in, deltay, deltax)
-    else:         
-        dthickdz,dthickdy,dthickdx = gradient_cartesian(thickness_in, thickness_in[:,0,0], deltay, deltax)    
-    
-    #Calculate the Coriolis parameter
+    lats : ndarray (ny,nx)
+        Latitude field used for Coriolis parameter
 
-    f = 2*(7.292e-05)*np.sin(np.deg2rad(lats)) 
+    dx,dy : float
+        Cartesian grid spacing (m)
 
-    thermal_wind_u = -(9.81/f)*dthickdy
-    thermal_wind_v = (9.81/f)*dthickdx
+    R : float
+        Gas constant for dry air
 
-    return thermal_wind_u, thermal_wind_v
+    Omega : float
+        Earth's rotation rate
+
+    Returns
+    -------
+    du_dlnp : ndarray (nz,ny,nx)
+        ∂u_g / ∂ln(p)
+
+    dv_dlnp : ndarray (nz,ny,nx)
+        ∂v_g / ∂ln(p)
+    """
+
+    import numpy as np
+
+    nz, ny, nx = T.shape
+
+    # Coriolis parameter
+    f = 2.0 * Omega * np.sin(np.deg2rad(lats))
+
+    # avoid singularities near equator
+    f = np.where(np.abs(f) < 1.0e-5, np.nan, f)
+
+    dTdy = np.zeros_like(T)
+    dTdx = np.zeros_like(T)
+
+    for kk in range(nz):
+
+        dTdy[kk,:,:], dTdx[kk,:,:] = gradient_cartesian(
+            T[kk,:,:],
+            dy,
+            dx
+        )
+
+    du_dlnp = -(R/f)[None,:,:] * dTdy
+    dv_dlnp =  (R/f)[None,:,:] * dTdx
+
+    return du_dlnp, dv_dlnp
 
 def thermal_wind_sphere(thickness_in, lats, lons):
     '''
@@ -1985,80 +2014,277 @@ def qg_omega_solver(f0, sigma, dx, dy, dp, zeta_adv, temp_adv, max_iter=500, tol
     return omega
 
 
-def compute_qg_forcing(u, v, T, f0, p, dx, dy, dp, R=287.0):
-    """
-    Compute QG omega equation forcing terms.
+def compute_qg_forcing_cartesian(
+        u, v, T,
+        lats,
+        f0, p,
+        dx, dy,
+        R=287.0):
 
-    Parameters:
-    -----------
-    u, v : 3D arrays (nz, ny, nx)
-        Geostrophic wind components (m/s)
-    T : 3D array
-        Temperature (K)
-    f0 : float
-        Coriolis parameter (s^-1)
-    p : 1D array
-        Pressure levels (Pa)
-    dx, dy : float
-        Horizontal grid spacing (m)
-    dp : float
-        Pressure spacing (Pa)
-    R : float
-        Gas constant for dry air (default 287 J/kg/K)
-
-    Returns:
-    --------
-    forcing : 3D array
-        Total QG forcing term
-    vort_adv_term : 3D array
-        Differential vorticity advection term
-    temp_adv_term : 3D array
-        Laplacian of temperature advection term
-    """
+    import numpy as np
 
     nz, ny, nx = u.shape
 
-    # --- helper derivatives ---
+    # -----------------------------
+    # pressure array
+    # -----------------------------
+
+    p3d = np.zeros_like(T).astype('f')
+
+    for kk in range(nz):
+        p3d[kk,:,:] = p[kk]
+
+    # -----------------------------
+    # helper derivative operators
+    # -----------------------------
+
     def d_dx(F):
-        return (np.roll(F, -1, axis=2) - np.roll(F, 1, axis=2)) / (2 * dx)
+        return gradient_cartesian(F, p, dy, dx)[2]
 
     def d_dy(F):
-        return (np.roll(F, -1, axis=1) - np.roll(F, 1, axis=1)) / (2 * dy)
+        return gradient_cartesian(F, p, dy, dx)[1]
 
+    dp3d = np.zeros_like(T)
+    dp = np.gradient(p)
+    for k in range(nz):
+        dp3d[k,:,:] = dp[k]
     def d_dp(F):
-        return (np.roll(F, -1, axis=0) - np.roll(F, 1, axis=0)) / (2 * dp)
-
-    def laplacian(F):
         return (
-            (np.roll(F, -1, axis=2) - 2*F + np.roll(F, 1, axis=2)) / dx**2 +
-            (np.roll(F, -1, axis=1) - 2*F + np.roll(F, 1, axis=1)) / dy**2
+            np.roll(F,-1,axis=0)
+           - np.roll(F,1,axis=0)
+        ) / (2.0*dp3d)
+
+    def laplacian_cart(F):
+
+        lap = np.zeros_like(F)
+
+        for kk in range(nz):
+
+            dFdy, dFdx = gradient_cartesian(
+                F[kk,:,:],
+                dy,
+                dx
+            )
+
+            d2Fdy2, dum = gradient_cartesian(
+                dFdy,
+                dy,
+                dx
+            )
+
+            dum, d2Fdx2 = gradient_cartesian(
+                dFdx,
+                dy,
+                dx
+            )
+
+            lap[kk,:,:] = d2Fdx2 + d2Fdy2
+
+        return lap
+
+    # -----------------------------
+    # vorticity
+    # -----------------------------
+
+    zeta = np.zeros_like(T)
+
+    for kk in range(nz):
+
+        zeta[kk,:,:] = vertical_vorticity_cartesian(
+            u[kk,:,:],
+            v[kk,:,:],
+            lats,
+            dx,
+            dy,
+            1
         )
 
-    # --- geostrophic relative vorticity ---
-    zeta = d_dx(v) - d_dy(u)
+    # -----------------------------
+    # gradients
+    # -----------------------------
 
-    # --- horizontal gradients ---
-    dzeta_dx = d_dx(zeta)
+    dzeta_dp = d_dp(zeta)
     dzeta_dy = d_dy(zeta)
-    dT_dx = d_dx(T)
+    dzeta_dx = d_dx(zeta)
+
+    dT_dp = d_dp(T)
     dT_dy = d_dy(T)
+    dT_dx = d_dx(T)
 
-    # --- advection terms ---
-    vort_adv = -u * dzeta_dx - v * dzeta_dy
-    temp_adv = -u * dT_dx - v * dT_dy
+    # -----------------------------
+    # advection
+    # -----------------------------
 
-    # --- Term 1: differential vorticity advection ---
+    vort_adv = -u*dzeta_dx - v*dzeta_dy
+
+    temp_adv = -u*dT_dx - v*dT_dy
+
+    # -----------------------------
+    # traditional omega forcing
+    # -----------------------------
+
     vort_adv_term = -f0 * d_dp(vort_adv)
 
-    # --- Term 2: Laplacian of temperature advection ---
-    # Expand pressure to 3D for broadcasting
-    p_3d = p[:, None, None]
-    temp_adv_term = (R / p_3d) * laplacian(temp_adv)
+    temp_adv_term = -(R/p3d) * laplacian_cart(
+        temp_adv
+    )
 
-    # --- Total forcing ---
-    forcing = vort_adv_term + temp_adv_term
+    theta = T * (100000./p3d)**0.286
 
-    return forcing, vort_adv_term, temp_adv_term
+    dln_theta_dp = d_dp(
+        np.log(theta)
+    )
+
+    sigma = -(R*T/p3d) * dln_theta_dp
+
+    print("Printing temp_adv_term")
+    print(np.nanmin(temp_adv_term),np.nanmax(temp_adv_term))
+
+    print("Printing vort_adv_term")
+    print(np.nanmin(vort_adv_term),np.nanmax(vort_adv_term))
+
+    forcing = (
+        vort_adv_term +
+        temp_adv_term
+    )
+
+    print("Printing forcing term")
+    print(np.nanmin(forcing),np.nanmax(forcing))
+
+    # -----------------------------
+    # thermal wind
+    # -----------------------------
+
+    du_dlnp, dv_dlnp = \
+        thermal_wind_cartesian(
+            T,
+            lats,
+            dx,
+            dy
+        )
+
+    dudp = du_dlnp / p3d
+    dvdp = dv_dlnp / p3d
+
+    thermalwind_adv = (
+        -2.0 *
+        (
+            dudp*dzeta_dx +
+            dvdp*dzeta_dy
+        )
+    )
+
+    sutcliffe_trenberth_term = (
+        f0 *
+        thermalwind_adv
+    )
+
+    # -----------------------------
+    # Q vectors
+    # -----------------------------
+
+    dudp2, dudy, dudx = \
+        gradient_cartesian(
+            u,
+            p,
+            dy,
+            dx
+        )
+
+    dvdp2, dvdy, dvdx = \
+        gradient_cartesian(
+            v,
+            p,
+            dy,
+            dx
+        )
+
+    Qx = -(R/p3d) * (
+        dudx*dT_dx +
+        dvdx*dT_dy
+    )
+
+    Qy = -(R/p3d) * (
+        dudy*dT_dx +
+        dvdy*dT_dy
+    )
+
+
+    print('Qx')
+    print(np.nanmin(Qx), np.nanmax(Qx))
+
+    print('Qy')
+    print(np.nanmin(Qy), np.nanmax(Qy))
+
+    divQ = np.zeros_like(Qx)
+
+    for kk in range(nz):
+
+        dQydy, dum = gradient_cartesian(
+            Qy[kk,:,:],
+            dy,
+            dx
+        )
+
+        dum, dQxdx = gradient_cartesian(
+            Qx[kk,:,:],
+            dy,
+            dx
+        )
+
+        divQ[kk,:,:] = (
+            dQxdx +
+            dQydy
+        )
+
+    Qvec_forcing = -2.0 * divQ
+
+    print('cart dTdx')
+    print(np.nanmin(dT_dx),np.nanmax(dT_dx))
+
+    print('cart dTdy')
+    print(np.nanmin(dT_dy),np.nanmax(dT_dy))
+
+    print('divQ')
+    print(np.nanmin(divQ), np.nanmax(divQ))
+
+    print('dTdp')
+    print(np.nanmin(dT_dp),np.nanmax(dT_dp))
+
+    print('dzeta_dp')
+    print(np.nanmin(dzeta_dp),np.nanmax(dzeta_dp))
+
+    dvortadv_dp = d_dp(vort_adv)
+    print('dvortadv_dp')
+    print(np.nanmin(dvortadv_dp),np.nanmax(dvortadv_dp))
+
+    print('theta')
+    print(np.nanmin(theta),np.nanmax(theta))
+
+    print('dln_theta_dp')
+    print(np.nanmin(dln_theta_dp),np.nanmax(dln_theta_dp))
+
+    print("sigma")
+    print(np.nanmin(sigma),np.nanmax(sigma))
+
+    print("temp_adv_term")
+    print(np.nanmin(temp_adv_term),np.nanmax(temp_adv_term))
+
+    print("vort_adv_term")
+    print(np.nanmin(vort_adv_term),np.nanmax(vort_adv_term))
+
+    return (
+        forcing,
+        vort_adv_term,
+        temp_adv_term,
+        sutcliffe_trenberth_term,
+        Qvec_forcing,
+        Qx,
+        Qy,
+        sigma,
+        temp_adv,
+        vort_adv
+    )
 
 def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, a=6.371e6):
     """
@@ -2219,8 +2445,11 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
         )
 
         return divQ
-
-   
+  
+    dx = a * cosphi_2d * dlambda_3d  
+    print('dx')
+    print(np.nanmin(dx),np.nanmax(dx))
+    
    # --- vorticity ---
     zeta = d_dx(v) - d_dy(u)
 
@@ -2230,11 +2459,10 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
 
     dT_dx = d_dx(T)
     dT_dy = d_dy(T)
-
+    
     # --- advection ---
     vort_adv = -u * dzeta_dx - v * dzeta_dy
     temp_adv = -u * dT_dx - v * dT_dy
-
 
     # --- forcing terms ---
     vort_adv_term = -f0 * d_dp(vort_adv)
@@ -2244,15 +2472,7 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
     for kk in range(0,nz):
         p_3d[kk,:,:] = p[kk]
     
-    var1 = temp_adv
-    var2 = np.array(cosphi_2d).astype('f')
-    var3 = np.array(dlambda_3d).astype('f')
-    d2_dx2 = (
-            np.roll(var1, -1, axis=2) - 2*var1 + np.roll(var1, 1, axis=2)
-     ) / (a**2 * var2**2 * var3**2)  
-    
-    #temp_adv_term = (R / p_3d) * d2_dx2 
-    temp_adv_term = (R / p_3d) * laplacian(temp_adv,lat,lon)
+    temp_adv_term = -1.*(R / p_3d) * laplacian(temp_adv,lat,lon)
     
     theta = T * (100000. / p_3d) ** 0.286
     dln_theta_dp = d_dp(np.log(theta))
@@ -2260,8 +2480,6 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
     # Compute sigma
     sigma = - (R * T / p_3d) * dln_theta_dp
     
-    #vort_adv_term = vort_adv_term/sigma
-    #temp_adv_term = temp_adv_term/sigma
     forcing = vort_adv_term + temp_adv_term
     
     thickness = np.array(thickness).astype('f')
@@ -2271,8 +2489,8 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
     dvdp = dv_dlndp/p_3d
 
     # Sutcliffe-Trenberth forcing
-    thermalwind_adv = 2.*(dudp * dzeta_dx + dvdp * dzeta_dy)
-    sutcliffe_trenberth_term = (f0/sigma)*thermalwind_adv
+    thermalwind_adv = -2.*(dudp * dzeta_dx + dvdp * dzeta_dy)
+    sutcliffe_trenberth_term = f0*thermalwind_adv
     
     # Q-vector forcing
     dudlambda = ddlambda(u, dlambda)
@@ -2297,10 +2515,209 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
     Qy = -(R / p_3d) * (dudy * dTdx + dvdy * dTdy)
     
     divQ = q_divergence(Qx, Qy, lat, dlambda, dphi, a)
-    Qvec_forcing = 2/sigma * divQ
+    Qvec_forcing = -2. * divQ
+      
+    print('dudx')
+    print(np.nanmin(dudx), np.nanmax(dudx))
 
+    print('dvdx')
+    print(np.nanmin(dvdx), np.nanmax(dvdx))
 
+    print('dTdx')
+    print(np.nanmin(dTdx), np.nanmax(dTdx))
+    
+    print('divQ')
+    print(np.nanmin(divQ), np.nanmax(divQ))
+
+    dvortadv_dp = d_dp(vort_adv)
+    print('dvortadv_dp')
+    print(np.nanmin(dvortadv_dp),np.nanmax(dvortadv_dp))
+
+    print('theta')
+    print(np.nanmin(theta),np.nanmax(theta))
+
+    print('dln_theta_dp')
+    print(np.nanmin(dln_theta_dp),np.nanmax(dln_theta_dp))
+ 
+    
+    imax = np.nanargmax(np.abs(dudx))
+
+    k, j, i = np.unravel_index(
+        imax,
+        dudx.shape
+    )
+
+    print(k,j,i)
+    print(lat[j])
+    print(lon[i])
+    print(dudx[k,j,i])
+
+    
+    k, iy, ix = np.unravel_index(
+        np.nanargmax(np.abs(forcing)),
+        forcing.shape
+    )
+
+    print('level index = ', k)
+    print('lat index   = ', iy)
+    print('lon index   = ', ix)
+    
+    print('pressure = ', p[k])
+    print('lat      = ', lat[iy])
+    print('lon      = ', lon[ix])
+    print('value    = ', forcing[k,iy,ix])   
+
+    forcing_no_pole = forcing[:, :-1, :]
+    print(np.nanmin(forcing_no_pole))
+    print(np.nanmax(forcing_no_pole))
+
+    print('sigma')
+    print(np.nanmin(sigma), np.nanmax(sigma))
+
+    print('Qvec')
+    print(np.nanmin(Qvec_forcing),
+          np.nanmax(Qvec_forcing))
+
+    print('S-T')
+    print(np.nanmin(sutcliffe_trenberth_term),
+         np.nanmax(sutcliffe_trenberth_term))
+
+    print('temp adv forcing')
+    print(np.nanmin(temp_adv_term),
+          np.nanmax(temp_adv_term))
+
+    print('vort adv forcing')
+    print(np.nanmin(vort_adv_term),
+          np.nanmax(vort_adv_term))
+    
     return forcing, vort_adv_term, temp_adv_term, sutcliffe_trenberth_term, Qvec_forcing, Qx, Qy, sigma, temp_adv, vort_adv
+
+
+def compute_qg_HeightTendency_cartesian(
+        u, v, T, lats,
+        p, f0,
+        dx, dy,
+        R=287.0):
+    """
+    Compute QG Geopotential Height Tendency forcing terms
+    on a Cartesian grid.
+
+    Parameters
+    ----------
+    u, v : ndarray (nz, ny, nx)
+        Geostrophic wind components (m s-1)
+
+    T : ndarray (nz, ny, nx)
+        Temperature (K)
+
+    lats : ndarray (ny,nx)
+        Latitude field used only for Coriolis parameter
+        and absolute vorticity calculations
+
+    p : ndarray (nz,)
+        Pressure levels (Pa)
+
+    f0 : float
+        Reference Coriolis parameter (s-1)
+
+    dx, dy : float
+        Grid spacing in x and y directions (m)
+
+    R : float
+        Gas constant for dry air
+
+    Returns
+    -------
+    forcing : ndarray
+        Total QG height tendency forcing
+
+    vort_adv_term : ndarray
+        Vorticity advection contribution
+
+    diff_temp_adv_term : ndarray
+        Differential temperature advection contribution
+
+    sigma : ndarray
+        Static stability parameter
+    """
+
+    import numpy as np
+
+    nz, ny, nx = u.shape
+
+    # ------------------------------------------
+    # Pressure array
+    # ------------------------------------------
+    p3d = np.zeros_like(T).astype('f')
+
+    for kk in range(nz):
+        p3d[kk, :, :] = p[kk]
+
+    # ------------------------------------------
+    # Derivatives
+    # ------------------------------------------
+    dTdp, dTdy, dTdx = gradient_cartesian(
+        T, p, dy, dx
+    )
+
+    # Absolute vorticity
+    zeta = np.zeros_like(T).astype('f')
+
+    for kk in range(nz):
+        zeta[kk, :, :] = vertical_vorticity_cartesian(
+            u[kk, :, :],
+            v[kk, :, :],
+            lats,
+            dx,
+            dy,
+            1
+        )
+
+    # Horizontal gradients of absolute vorticity
+    dzetadp, dzetady, dzetadx = gradient_cartesian(
+        zeta, p, dy, dx
+    )
+
+    # ------------------------------------------
+    # Horizontal advection
+    # ------------------------------------------
+    vort_adv = -u * dzetadx - v * dzetady
+
+    temp_adv = -u * dTdx - v * dTdy
+
+    # ------------------------------------------
+    # Potential temperature and sigma
+    # ------------------------------------------
+    theta = T * (100000.0 / p3d) ** 0.286
+
+    dln_theta_dp, dum1, dum2 = gradient_cartesian(
+        np.log(theta), p, dy, dx
+    )
+
+    sigma = -(R * T / p3d) * dln_theta_dp
+
+    # ------------------------------------------
+    # QG Height Tendency Equation terms
+    # ------------------------------------------
+    tcoef = (R * (f0 ** 2.0)) / (sigma * p3d)
+
+    diff_temp_adv_term, dum1, dum2 = gradient_cartesian(
+        -tcoef * temp_adv,
+        p,
+        dy,
+        dx
+    )
+
+    vort_adv_term = f0 * vort_adv
+
+    forcing = vort_adv_term + diff_temp_adv_term
+
+    return (
+        forcing,
+        vort_adv_term,
+        diff_temp_adv_term,
+        sigma
+    )
 
 def compute_qg_HeightTendency_latlon(u, v, T, lat, lon, p, f0, dp, R=287.0, a=6.371e6):
     """
@@ -2424,9 +2841,77 @@ def compute_qg_HeightTendency_latlon(u, v, T, lat, lon, p, f0, dp, R=287.0, a=6.
     
     forcing = diff_temp_adv_term + vort_adv_term
 
-    return forcing, vort_adv_term, diff_temp_adv_term, sigma
+    return forcing, vort_adv_term, diff_temp_adv_term, sigma, temp_adv, vort_adv
 
-def compute_deformation(u, v, lat, lon):
+def compute_deformation_cartesian(u, v, dx, dy):
+    """
+    Compute deformation components and vorticity on a Cartesian grid.
+
+    Parameters
+    ----------
+    u, v : 2D arrays
+        Cartesian wind components (m s-1)
+
+    dx : float
+        Grid spacing in x direction (m)
+
+    dy : float
+        Grid spacing in y direction (m)
+
+    Returns
+    -------
+    dict containing:
+
+        du_dx : zonal derivative of u
+        du_dy : meridional derivative of u
+        dv_dx : zonal derivative of v
+        dv_dy : meridional derivative of v
+
+        A : stretching deformation
+            du/dx - dv/dy
+
+        B : shearing deformation
+            du/dy + dv/dx
+
+        D : total deformation
+            sqrt(A**2 + B**2)
+
+        zeta : relative vorticity
+            dv/dx - du/dy
+
+    Units are s^-1.
+    """
+
+    import numpy as np
+
+    # First derivatives
+    du_dy, du_dx = gradient_cartesian(u, dy, dx)
+    dv_dy, dv_dx = gradient_cartesian(v, dy, dx)
+
+    # Stretching deformation
+    A = du_dx - dv_dy
+
+    # Shearing deformation
+    B = du_dy + dv_dx
+
+    # Total deformation
+    D = np.sqrt(A**2 + B**2)
+
+    # Relative vorticity
+    zeta = dv_dx - du_dy
+
+    return {
+        "du_dx": du_dx,
+        "du_dy": du_dy,
+        "dv_dx": dv_dx,
+        "dv_dy": dv_dy,
+        "A": A,
+        "B": B,
+        "D": D,
+        "zeta": zeta,
+    }
+
+def compute_deformation_latlon(u, v, lat, lon):
     """
     Compute deformation components and vorticity from 2D winds.
 
@@ -2623,3 +3108,189 @@ def find_tropopause(z, T):
 
     return np.nan
 
+def regrid_latlon2cartesian(lats,lons,field,dx,dy):
+    from pyproj import Proj
+    from pyproj import Transformer
+    from scipy.interpolate import griddata
+
+    # --------------------------------------------------
+    # Input data
+    # --------------------------------------------------
+    # lat: (ny,nx) latitude in degrees
+    # lon: (ny,nx) longitude in degrees
+    # field: (ny,nx) meteorological field
+    # dx, dy: grid spacing, in meters
+
+
+    # --------------------------------------------------
+    # Define projection
+    # --------------------------------------------------
+    proj = Proj(
+        proj='lcc',
+        lat_1=30,
+        lat_2=60,
+        lat_0=45,
+        lon_0=-100,
+        datum='WGS84'
+    )
+
+    # Convert lat/lon to projected x,y coordinates
+    x, y = proj(lons, lats)
+
+    # --------------------------------------------------
+    # Create uniform Cartesian grid
+    # --------------------------------------------------
+    #dx = 25000.0      # 25 km
+    #dy = 25000.0
+
+    x_new = np.arange(x.min(), x.max() + dx, dx)
+    y_new = np.arange(y.min(), y.max() + dy, dy)
+
+    X_new, Y_new = np.meshgrid(x_new, y_new)
+
+    # --------------------------------------------------
+    # Interpolate field
+    # --------------------------------------------------
+    field_cart = griddata(
+        (np.asarray(x).ravel(),
+         np.asarray(y).ravel()),
+         np.asarray(field).ravel(),
+         (X_new, Y_new),
+         method='linear'
+    )
+    
+    transformer = Transformer.from_proj(
+        proj,
+        "epsg:4326",
+        always_xy=True
+    )
+
+    lon_cart, lat_cart = transformer.transform(
+        X_new,
+        Y_new
+    )
+
+    return field_cart, X_new, Y_new, lat_cart, lon_cart
+
+from scipy.interpolate import RegularGridInterpolator
+
+def setup_cartesian_regridder(lat2d, lon2d, dx, dy, plot_region):
+
+    from pyproj import Proj, Transformer
+    import numpy as np
+
+    lat1d = lat2d[:,0]
+    lon1d = lon2d[0,:]
+
+    if plot_region == 'ARCTIC':
+        proj = Proj(
+            proj='stere',
+            lat_0=90,
+            lon_0=0,
+            lat_ts=70,
+            datum='WGS84'
+        )
+    else:
+        proj = Proj(
+            proj='lcc',
+            lat_1=30,
+            lat_2=60,
+            lat_0=45,
+            lon_0=-100,
+            datum='WGS84'
+        )
+        
+    x_src, y_src = proj(lon2d, lat2d)
+
+    if plot_region == 'CONUS':
+        mask = (
+            (lon2d >= -140.) &
+            (lon2d <= -60.) &
+            (lat2d >= 20.) &
+            (lat2d <= 60.)
+        )
+    elif plot_region == 'NAMERICA':
+        mask = (
+            (lon2d >= -170.) &
+            (lon2d <= -40.) &
+            (lat2d >= 15.) &
+            (lat2d <= 80.)
+        )
+    elif plot_region == 'ARCTIC':
+        mask = (
+            lat2d >= 45.
+        )
+    else:
+        mask = np.isfinite(lat2d)
+
+
+    #print("lon range:",np.nanmin(lon2d),np.nanmax(lon2d))
+    #print("lat range:",np.nanmin(lat2d),np.nanmax(lat2d))
+    #print("points in mask:",np.sum(mask))
+
+    xmin = np.nanmin(x_src[mask])
+    xmax = np.nanmax(x_src[mask])
+
+    ymin = np.nanmin(y_src[mask])
+    ymax = np.nanmax(y_src[mask])
+
+    x_new = np.arange(xmin, xmax+dx, dx)
+    y_new = np.arange(ymin, ymax+dy, dy)
+
+    X_new, Y_new = np.meshgrid(x_new, y_new)
+
+    transformer = Transformer.from_proj(
+        proj,
+        "epsg:4326",
+        always_xy=True
+    )
+
+    lon_cart, lat_cart = transformer.transform(
+        X_new,
+        Y_new
+    )
+    
+    regridder = {
+        "lat1d": lat1d,
+        "lon1d": lon1d,
+        "lat_cart": lat_cart,
+        "lon_cart": lon_cart,
+        "interp_pts": np.column_stack(
+            (
+                lat_cart.ravel(),
+                lon_cart.ravel()
+            )
+        ),
+        "X": X_new,
+        "Y": Y_new
+}
+
+    return regridder
+
+def apply_cartesian_regridder(field,regridder):
+
+    from scipy.interpolate import RegularGridInterpolator
+    import numpy as np
+
+    field_np = np.asarray(field)
+
+    interp = RegularGridInterpolator(
+        (regridder["lat1d"],
+         regridder["lon1d"]),
+        field_np,
+        method='linear',
+        bounds_error=False,
+        fill_value=None
+    )
+
+    field_cart = interp(
+        regridder["interp_pts"]
+    )
+
+
+    field_cart = interp(regridder["interp_pts"])
+
+
+    return field_cart.reshape(
+        regridder["lat_cart"].shape
+    )
