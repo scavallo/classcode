@@ -4,10 +4,10 @@ import numpy as np
 #import matplotlib.pyplot as mpl
 import matplotlib as plt
 from pyproj import Geod
-#from mpl_toolkits.basemap import Basemap, addcyclic 
+from mpl_toolkits.basemap import Basemap, addcyclic 
 import math
 import requests
-from tqdm import tqdm
+#from tqdm import tqdm
 
 from mstats import *
 
@@ -1073,6 +1073,29 @@ def smooth_onedim(x,npasses):
         x = data
     
     return data
+
+import numpy as np
+
+def smth9_ncl(field, p=0.5, q=0.25):
+    field = np.asarray(field)
+
+    center = (1.0 - p - q) * field
+
+    card = (p / 4.0) * (
+        np.roll(field, 1, axis=0) +
+        np.roll(field, -1, axis=0) +
+        np.roll(field, 1, axis=1) +
+        np.roll(field, -1, axis=1)
+    )
+
+    diag = (q / 4.0) * (
+        np.roll(np.roll(field, 1, axis=0), 1, axis=1) +
+        np.roll(np.roll(field, 1, axis=0), -1, axis=1) +
+        np.roll(np.roll(field, -1, axis=0), 1, axis=1) +
+        np.roll(np.roll(field, -1, axis=0), -1, axis=1)
+    )
+
+    return center + card + diag
 
 def mjd_to_jd(mjd):
     """
