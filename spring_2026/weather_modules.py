@@ -2045,14 +2045,27 @@ def compute_qg_forcing_cartesian(
         return gradient_cartesian(F, p, dy, dx)[1]
 
     dp3d = np.zeros_like(T)
-    dp = np.gradient(p)
+    #dp = np.gradient(p)
+    dp = np.zeros_like(p)
+    dp[1:-1] = (p[2:] -p[:-2])
+    dp[0] = (p[1] - p[0])
+    dp[-1] = (p[-1] - p[-2])    
     for k in range(nz):
         dp3d[k,:,:] = dp[k]
     def d_dp(F):
-        return (
-            np.roll(F,-1,axis=0)
-           - np.roll(F,1,axis=0)
-        ) / (2.0*dp3d)
+        dFdp = np.zeros_like(F)
+
+        dFdp[1:-1,:,:] = (F[2:,:,:] - F[:-2,:,:]) / (p[2:,None,None] -p[:-2,None,None])
+
+        dFdp[0,:,:] = (F[1,:,:] - F[0,:,:]) / (p[1] - p[0])
+
+        dFdp[-1,:,:] = (F[-1,:,:] - F[-2,:,:]) / (p[-1] - p[-2])
+        
+        return dFdp
+#        return (
+#            np.roll(F,-1,axis=0)
+#           - np.roll(F,1,axis=0)
+#        ) / (2.0*dp3d)
 
     def laplacian_cart(F):
 
@@ -2245,6 +2258,12 @@ def compute_qg_forcing_cartesian(
     print('cart dTdy')
     print(np.nanmin(dT_dy),np.nanmax(dT_dy))
 
+    print('du_dlnp_cart')
+    print(np.nanmin(du_dlnp),np.nanmax(du_dlnp))
+    
+    print('du_dlnp_cart')
+    print(np.nanmin(dv_dlnp),np.nanmax(dv_dlnp))
+
     print('divQ')
     print(np.nanmin(divQ), np.nanmax(divQ))
 
@@ -2374,7 +2393,15 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
         )
 
     def d_dp(F):
-        return (np.roll(F, -1, axis=0) - np.roll(F, 1, axis=0)) / (2 * dp3d)
+        dFdp = np.zeros_like(F)
+
+        dFdp[1:-1,:,:] = (F[2:,:,:] - F[:-2,:,:]) / (p[2:,None,None] -p[:-2,None,None])
+
+        dFdp[0,:,:] = (F[1,:,:] - F[0,:,:]) / (p[1] - p[0])
+
+        dFdp[-1,:,:] = (F[-1,:,:] - F[-2,:,:]) / (p[-1] - p[-2])
+        
+        return dFdp
 
     def laplacian(F, lat, lon):
     	"""
@@ -2487,6 +2514,12 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
     du_dlndp, dv_dlndp = thermal_wind_isobaric_latlon(T, lat, lon, p, R=287.0, Omega=7.2921e-5, a=6371000.0)
     dudp = du_dlndp/p_3d
     dvdp = dv_dlndp/p_3d
+    
+    print('du_dlndp_ll')
+    print(np.nanmin(du_dlndp),np.nanmax(du_dlndp))
+    
+    print('du_dlndp_ll')
+    print(np.nanmin(dv_dlndp),np.nanmax(dv_dlndp))
 
     # Sutcliffe-Trenberth forcing
     thermalwind_adv = -2.*(dudp * dzeta_dx + dvdp * dzeta_dy)
@@ -2807,7 +2840,15 @@ def compute_qg_HeightTendency_latlon(u, v, T, lat, lon, p, f0, dp, R=287.0, a=6.
         )
 
     def d_dp(F):
-        return (np.roll(F, -1, axis=0) - np.roll(F, 1, axis=0)) / (2 * dp3d)
+        dFdp = np.zeros_like(F)
+
+        dFdp[1:-1,:,:] = (F[2:,:,:] - F[:-2,:,:]) / (p[2:,None,None] -p[:-2,None,None])
+
+        dFdp[0,:,:] = (F[1,:,:] - F[0,:,:]) / (p[1] - p[0])
+
+        dFdp[-1,:,:] = (F[-1,:,:] - F[-2,:,:]) / (p[-1] - p[-2])
+        
+        return dFdp
 
   
     p_3d = np.zeros_like(T).astype('f')
@@ -3182,11 +3223,11 @@ def setup_cartesian_regridder(lat2d, lon2d, dx, dy, plot_region):
     lat1d = lat2d[:,0]
     lon1d = lon2d[0,:]
 
-    if plot_region == 'ARCTIC':
+    if ( (plot_region == 'ARCTIC') or (plot_region == 'NHEM') ):
         proj = Proj(
             proj='stere',
             lat_0=90,
-            lon_0=0,
+            lon_0=270,
             lat_ts=70,
             datum='WGS84'
         )
@@ -3215,6 +3256,10 @@ def setup_cartesian_regridder(lat2d, lon2d, dx, dy, plot_region):
             (lon2d <= -40.) &
             (lat2d >= 15.) &
             (lat2d <= 80.)
+        )
+    elif plot_region == 'NHEM':
+        mask = (
+            lat2d >= 15.
         )
     elif plot_region == 'ARCTIC':
         mask = (
