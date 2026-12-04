@@ -584,22 +584,24 @@ def gradient_cartesian(f, *varargs):
        dfdy = dfdy/dy
        dfdx = dfdx/dx
 
-       if np.ndim(levs) > 0 and np.size(levs) > 1:
-           zin = levs
-           dz = np.zeros_like(zin).astype(otype)
-           dz[1:-1] = (zin[2:] - zin[:-2])/2
-           dz[0] = (zin[1] - zin[0])
-           dz[-1] = (zin[-1] - zin[-2])                     
-       if zin[1] < zin[0]:
-           dz = dz*-1 # assume the model top is the first index and the lowest model is the last index
-           dx3 = np.ones_like(f).astype(otype)
-           for kk in range(0,nz):
-               dx3[kk,:,:] = dz[kk]
-       else:
-           dx3 = np.ones_like(f).astype(otype)
-           dx3[:] = dx[0]
+	   # ----------------------------------------
+	   # Vertical derivative
+	   # ----------------------------------------
+       levs = np.asarray(levs)
 
-       dfdz = dfdz/dx3
+       dfdz_new = np.zeros_like(f, dtype=float)
+
+       # centered differences
+       dfdz_new[1:-1,:,:] = (f[2:,:,:] - f[:-2,:,:]) / (levs[2:,None,None]- levs[:-2,None,None])
+
+       # bottom boundary
+       dfdz_new[0,:,:] = (f[1,:,:] - f[0,:,:]) / (levs[1] - levs[0])
+
+       # top boundary
+       dfdz_new[-1,:,:] = (f[-1,:,:] - f[-2,:,:]) / (levs[-1] - levs[-2])
+
+       dfdz = dfdz_new
+
        return dfdz,dfdy,dfdx
 
 def gradient_sphere(f, *varargs):
@@ -2374,23 +2376,13 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
 
     expanded4 = np.expand_dims(fvec, axis=(0, 2)) # Shape: (1, 1, x)
     f = np.tile(expanded4, (nz, 1, nx)) # Shape: (nz, nx, ny)
+ 
+    dx_3d = a * cosphi_2d * dlambda_3d
+    dy_3d = a * dphi_3d 
     
     dp3d = np.zeros_like(T).astype('f')
     for kk in range(0,nz):
         dp3d[kk,:,:] = dp[kk]
-
-    # --- helper derivative operators ---
-    def d_dx(F):
-        """Zonal derivative (accounting for cos(phi))"""
-        return (np.roll(F, -1, axis=2) - np.roll(F, 1, axis=2)) / (
-            2 * a * cosphi_2d * dlambda_3d
-        )
-
-    def d_dy(F):
-        """Meridional derivative"""
-        return (np.roll(F, -1, axis=1) - np.roll(F, 1, axis=1)) / (
-            2 * a * dphi_3d
-        )
 
     def d_dp(F):
         dFdp = np.zeros_like(F)
@@ -2403,7 +2395,43 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
         
         return dFdp
 
-    def laplacian(F, lat, lon):
+    def d_dx_centered(f, dx_3d, axis=2):
+        """d/dx where x is longitude axis (axis=1). Returns same shape as f."""
+        df = np.zeros_like(f)
+        # interior points: central difference with local dx (dx varies with lon and lat)
+        # dx_2d has shape (nlat, nlon)
+        # forward/backward on boundaries
+        # central interior
+        df[:,:, 1:-1] = (f[:,:, 2:] - f[:,:, :-2]) / (dx_3d[:,:, 2:] + dx_3d[:,:, :-2]) 
+        # first column (forward)
+        df[:,:, 0] = (f[:,:, 1] - f[:,:, 0]) / dx_3d[:,:, 0]
+        # last column (backward)
+        df[:,:, -1] = (f[:,:, -1] - f[:,:, -2]) / dx_3d[:,:, -1]
+        return df
+
+    def d_dy_centered(f, dy_3d, axis=1):
+        """d/dy where y is latitude axis (axis=0). Returns same shape as f."""
+        df = np.zeros_like(f)
+        # interior central
+        # dy is 1D length nlat; expand to (nlat, nlon) by broadcasting
+        df[:,1:-1, :] = (f[:,2:, :] - f[:,:-2, :]) / (dy_3d[:,2:, :] + dy_3d[:,:-2, :]) 
+        # first row (forward)
+        df[:,0, :] = (f[:,1, :] - f[:,0, :]) / dy_3d[:,0, :]
+        # last row (backward)
+        df[:,-1, :] = (f[:,-1, :] - f[:,-2, :]) / dy_3d[:,-1, :]
+        return df
+
+    def laplacian(F):
+
+    	dFdx = d_dx_centered(F,dx_3d)
+    	dFdy = d_dy_centered(F,dy_3d)
+
+    	d2Fdx2 = d_dx_centered(dFdx,dx_3d)
+    	d2Fdy2 = d_dy_centered(dFdy,dy_3d)
+
+    	return (d2Fdx2 +d2Fdy2)
+
+    def laplacian_old(F, lat, lon):
     	"""
     	Horizontal spherical Laplacian
 	
@@ -2427,13 +2455,12 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
     	cosphi = np.cos(lat_rad)
 
     	cosphi_3d = cosphi[None, :, None]
-
-    	# zonal piece
-    	d2_dlambda2 = (
-        	np.roll(F, -1, axis=2)
-        	- 2.0 * F
-        	+ np.roll(F, 1, axis=2)
-    	) / dlambda**2
+		
+		# zonal piece
+    	d2_dlambda2 = np.zeros_like(F)
+    	d2_dlambda2[:,:,1:-1] = (F[:,:,2:]-2*F[:,:,1:-1]+F[:,:,:-2])/dlambda**2
+    	d2_dlambda2[:,:,0] = (F[:,:,2]-2*F[:,:,1]+F[:,:,0])/dlambda**2
+    	d2_dlambda2[:,:,-1] = (F[:,:,-1]-2*F[:,:,-2]+F[:,:,-3])/dlambda**2
 
     	zonal_term = d2_dlambda2 / (a**2 * cosphi_3d**2)
 
@@ -2472,20 +2499,21 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
         )
 
         return divQ
+ 
   
     dx = a * cosphi_2d * dlambda_3d  
     print('dx')
     print(np.nanmin(dx),np.nanmax(dx))
     
    # --- vorticity ---
-    zeta = d_dx(v) - d_dy(u)
-
+    zeta = d_dx_centered(v,dx_3d) - d_dy_centered(u,dy_3d)
+    
     # --- gradients ---
-    dzeta_dx = d_dx(zeta)
-    dzeta_dy = d_dy(zeta+f)
+    dzeta_dx = d_dx_centered(zeta,dx_3d)
+    dzeta_dy = d_dy_centered(zeta+f,dy_3d)
 
-    dT_dx = d_dx(T)
-    dT_dy = d_dy(T)
+    dT_dx = d_dx_centered(T,dx_3d)
+    dT_dy = d_dy_centered(T,dy_3d)
     
     # --- advection ---
     vort_adv = -u * dzeta_dx - v * dzeta_dy
@@ -2498,8 +2526,9 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
     p_3d = np.zeros_like(T).astype('f')
     for kk in range(0,nz):
         p_3d[kk,:,:] = p[kk]
-    
-    temp_adv_term = -1.*(R / p_3d) * laplacian(temp_adv,lat,lon)
+
+    #temp_adv_term = -1.*(R / p_3d) * laplacian(temp_adv,lat,lon)
+    temp_adv_term = -1.*(R / p_3d) * laplacian(temp_adv)
     
     theta = T * (100000. / p_3d) ** 0.286
     dln_theta_dp = d_dp(np.log(theta))
@@ -2526,23 +2555,17 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
     sutcliffe_trenberth_term = f0*thermalwind_adv
     
     # Q-vector forcing
-    dudlambda = ddlambda(u, dlambda)
-    dudphi = ddphi(u, dphi)
-    
-    dvdlambda = ddlambda(v, dlambda)
-    dvdphi = ddphi(v, dphi)
+    # First derivatives using the same operators used
+    # elsewhere in compute_qg_forcing_latlon()
 
-    dTdlambda = ddlambda(T, dlambda)
-    dTdphi = ddphi(T, dphi)
+    dudx = d_dx_centered(u,dx_3d)
+    dudy = d_dy_centered(u,dy_3d)
 
-    dudx = dudlambda / (a * cosphi[None, :, None])
-    dudy = dudphi / a
-    
-    dvdx = dvdlambda / (a * cosphi[None, :, None])
-    dvdy = dvdphi / a
+    dvdx = d_dx_centered(v,dx_3d)
+    dvdy = d_dy_centered(v,dy_3d)
 
-    dTdx = dTdlambda / (a * cosphi[None, :, None])
-    dTdy = dTdphi / a
+    dTdx = d_dx_centered(T,dx_3d)
+    dTdy = d_dy_centered(T,dy_3d)
 
     Qx = -(R / p_3d) * (dudx * dTdx + dvdx * dTdy)
     Qy = -(R / p_3d) * (dudy * dTdx + dvdy * dTdy)
@@ -2821,23 +2844,13 @@ def compute_qg_HeightTendency_latlon(u, v, T, lat, lon, p, f0, dp, R=287.0, a=6.
 
     expanded4 = np.expand_dims(fvec, axis=(0, 2)) # Shape: (1, 1, x)
     f = np.tile(expanded4, (nz, 1, nx)) # Shape: (nz, nx, ny)
+
+    dx_3d = a * cosphi_2d * dlambda_3d
+    dy_3d = a * dphi_3d 
     
     dp3d = np.zeros_like(T).astype('f')
     for kk in range(0,nz):
         dp3d[kk,:,:] = dp[kk]
-
-    # --- helper derivative operators ---
-    def d_dx(F):
-        """Zonal derivative (accounting for cos(phi))"""
-        return (np.roll(F, -1, axis=2) - np.roll(F, 1, axis=2)) / (
-            2 * a * cosphi_2d * dlambda_3d
-        )
-
-    def d_dy(F):
-        """Meridional derivative"""
-        return (np.roll(F, -1, axis=1) - np.roll(F, 1, axis=1)) / (
-            2 * a * dphi_3d
-        )
 
     def d_dp(F):
         dFdp = np.zeros_like(F)
@@ -2850,20 +2863,46 @@ def compute_qg_HeightTendency_latlon(u, v, T, lat, lon, p, f0, dp, R=287.0, a=6.
         
         return dFdp
 
+    def d_dx_centered(f, dx_3d, axis=2):
+        """d/dx where x is longitude axis (axis=1). Returns same shape as f."""
+        df = np.zeros_like(f)
+        # interior points: central difference with local dx (dx varies with lon and lat)
+        # dx_2d has shape (nlat, nlon)
+        # forward/backward on boundaries
+        # central interior
+        df[:,:, 1:-1] = (f[:,:, 2:] - f[:,:, :-2]) / (dx_3d[:,:, 2:] + dx_3d[:,:, :-2]) 
+        # first column (forward)
+        df[:,:, 0] = (f[:,:, 1] - f[:,:, 0]) / dx_3d[:,:, 0]
+        # last column (backward)
+        df[:,:, -1] = (f[:,:, -1] - f[:,:, -2]) / dx_3d[:,:, -1]
+        return df
+
+    def d_dy_centered(f, dy_3d, axis=1):
+        """d/dy where y is latitude axis (axis=0). Returns same shape as f."""
+        df = np.zeros_like(f)
+        # interior central
+        # dy is 1D length nlat; expand to (nlat, nlon) by broadcasting
+        df[:,1:-1, :] = (f[:,2:, :] - f[:,:-2, :]) / (dy_3d[:,2:, :] + dy_3d[:,:-2, :]) 
+        # first row (forward)
+        df[:,0, :] = (f[:,1, :] - f[:,0, :]) / dy_3d[:,0, :]
+        # last row (backward)
+        df[:,-1, :] = (f[:,-1, :] - f[:,-2, :]) / dy_3d[:,-1, :]
+        return df
+
   
     p_3d = np.zeros_like(T).astype('f')
     for kk in range(0,nz):
         p_3d[kk,:,:] = p[kk]
    
    # --- vorticity ---
-    zeta = d_dx(v) - d_dy(u)
+    zeta = d_dx_centered(v,dx_3d) - d_dy_centered(u,dy_3d)
 
     # --- gradients ---
-    dzeta_dx = d_dx(zeta)
-    dzeta_dy = d_dy(zeta+f)
+    dzeta_dx = d_dx_centered(zeta,dx_3d)
+    dzeta_dy = d_dy_centered(zeta+f,dy_3d)
 
-    dT_dx = d_dx(T)
-    dT_dy = d_dy(T)
+    dT_dx = d_dx_centered(T,dx_3d)
+    dT_dy = d_dy_centered(T,dy_3d)
 
     # --- advection ---
     vort_adv = -u * dzeta_dx - v * dzeta_dy
@@ -3294,6 +3333,13 @@ def setup_cartesian_regridder(lat2d, lon2d, dx, dy, plot_region):
         X_new,
         Y_new
     )
+
+    from pyproj import Proj
+    factors = proj.get_factors(lon_cart,lat_cart)
+    m = factors.parallel_scale
+    n = factors.meridional_scale
+    print("Parallel map factors:",np.nanmin(m),np.nanmax(m))
+    print("Meridional map factors:",np.nanmin(n),np.nanmax(n))
     
     regridder = {
         "lat1d": lat1d,
