@@ -28,12 +28,12 @@ forecast_hour = '000'
 
 # Custom options
 overlay_windbarbs = True
-plot_region = 'CONUS' # CONUS, NAMERICA, or ARCTIC
+plot_region = 'ARCTIC' # CONUS, NAMERICA, NHEM, or ARCTIC
 plot_pressure_levels = [700,500,900] #[main_level, upper_level, lower_level] 
 windbarb_pressure_level = 700 # If overlay_windbarbs = True, then this is the pressure level for wind barbs that are plotted
 barb_interval = 10 # interval for wind barbs; only used if overlay_windbarbs = True
 num_smoothing_iterations = 1 # Number of smoothings passes to make field more synoptic-scale
-smoothing_level = 5 #3.75 # sigma = L/dx where L is the minimum scale you want to see; dx is around 21 km for ERA5 data at 0.25 degree spacing
+smoothing_level = 8 #3.75 # sigma = number of grid points; dx is around 21 km for ERA5 data at 0.25 degree spacing
 title_fontsize = 14
 label_fontsize = 14
 contour_fontsize = 10
@@ -56,9 +56,6 @@ imagedir = '/Users/scavallo/Documents/scripts/python_scripts/images/'
 #figname_prefix = f"era5_850tadv_temp_"
 #figname_prefix = f"era5_qgstaticstability_850mb_"
 figname_prefix = "test_latlon"
-
-# Generally do not change the setting below
-proj_latlon = [35. , -95.] # Do not change 
 
 plot_option = 15 # 0 to print file content to screen
                 # 1 for 500 mb heights, 
@@ -87,6 +84,12 @@ plot_option = 15 # 0 to print file content to screen
 ####################################################   
 figname = figname_prefix + analysis_time + '_f' + str(forecast_hour)
 print(figname)
+
+
+if  ( (plot_region == 'CONUS') or (plot_region == 'NAMERICA') ):
+    proj_latlon = [45. , -100.]
+elif ( (plot_region == 'ARCTIC')  or (plot_region == 'NHEM') ):
+    proj_latlon = [90. , 270.]
 
 # ---- ERA5 FILE ----
 dataset = xr.open_dataset(era5_path)
@@ -239,6 +242,29 @@ absv_mainlevel = (relv_mainlevel + f)*1e5
 
 thickness = heights_lowerlevel-heights_upperlevel
 
+dx = 20000.
+dy = 20000.
+print("Starting regridding to Cartesian grid...")
+regridder = wm.setup_cartesian_regridder(
+    Y,
+    X,
+    dx,
+    dy,
+    plot_region,
+    proj_latlon[0],
+    proj_latlon[1]
+)
+
+X_cart   = regridder["X"]
+Y_cart   = regridder["Y"]
+lat_cart = regridder["lat_cart"]
+lon_cart = regridder["lon_cart"]
+
+print("X_cart.shape:", X_cart.shape)
+print("Lon cart min/max:", np.nanmin(lon_cart), np.nanmax(lon_cart))
+print("Lat cart min/max:", np.nanmin(lat_cart), np.nanmax(lat_cart))
+
+
 if ( (plot_option == 15) or (plot_option == 16) or (plot_option == 17) or (plot_option == 20) ):
     f0 = 2.*omeg_e*np.sin(np.deg2rad(45.))
     nlat_tup = np.shape(np.array(lats))
@@ -267,7 +293,6 @@ if ( (plot_option == 15) or (plot_option == 16) or (plot_option == 17) or (plot_
     vin = np.array(dataset['v']).squeeze()
     tin = np.array(dataset['t']).squeeze()
 
-
     # Polar filter
     valid = np.abs(lats < 85.5)
     uin = uin[:, valid, :]
@@ -290,6 +315,7 @@ if ( (plot_option == 15) or (plot_option == 16) or (plot_option == 17) or (plot_
     sigma_level = sigma[zindex,:,:].squeeze()
     Qx_level = Qx[zindex,:,:].squeeze()
     Qy_level = Qy[zindex,:,:].squeeze()
+
 
     for ii in range(0,num_smoothing_iterations): 
         forcing_level = ndimage.gaussian_filter(forcing_level,smoothing_level)
@@ -328,7 +354,11 @@ if ( (plot_option == 18) ):
     for kk in range(0,nz):
         p3d[kk,:,:] = parr[kk]
 
-    dp = -1*np.gradient(parr)
+    #dp = -1*np.gradient(parr)
+    dp = np.zeros_like(p)
+    dp[1:-1] = (parr[2:] -parr[:-2,])
+    dp[0] = (parr[1] - parr[0])
+    dp[-1] = (parr[-1] - parr[-2])
 
 
     uin = np.array(dataset['u']).squeeze()
@@ -355,10 +385,10 @@ if ( (plot_option == 18) ):
     sigma_level = sigma[zindex,:,:].squeeze()
 
     for ii in range(0,num_smoothing_iterations): 
-        forcing_level = ndimage.gaussian_filter(forcing_level,3.75)
-        vortadv_term_level = ndimage.gaussian_filter(vortadv_term_level,3.75)
-        diff_tempadv_term_level = ndimage.gaussian_filter(diff_tempadv_term_level,3.75)
-        sigma_level = ndimage.gaussian_filter(sigma_level,3.75)
+        forcing_level = ndimage.gaussian_filter(forcing_level,smoothing_level)
+        vortadv_term_level = ndimage.gaussian_filter(vortadv_term_level,smoothing_level)
+        diff_tempadv_term_level = ndimage.gaussian_filter(diff_tempadv_term_level,smoothing_level)
+        sigma_level = ndimage.gaussian_filter(sigma_level,smoothing_level)
 
     mstats(forcing_level)
     mstats(diff_tempadv_term_level)
@@ -452,17 +482,19 @@ golden = (np.sqrt(5)+1.)/2.
 # Figure 1
 ####################################################
 #proj = ccrs.NorthPolarStereo(central_longitude=-90)
-if plot_region == 'ARCTIC':
+if ( (plot_region == 'ARCTIC') or (plot_region == 'NHEM') ):
 
     proj = ccrs.NorthPolarStereo(
-        central_longitude=0.0
+        central_longitude=proj_latlon[1]
     )
+    lw = 0.5
 else:
 
     proj = ccrs.LambertConformal(
         central_longitude=proj_latlon[1],
         central_latitude=proj_latlon[0]
     )
+    lw = 2
 fig = plt.figure(figsize=(14., 14./golden), dpi=128)  
 ax = fig.add_axes([0.1, 0.1, 0.8, 0.8],projection=proj)
 ax.add_feature(cfeature.LAND, facecolor='beige', edgecolor='black')
@@ -670,11 +702,11 @@ if plot_option == 15:
     cbar.set_label("x 10^-17 Pa-1 s-3")
    
     contour = ax.contour(lons, lats_filt, tempadv_term_level, levels=cntrs2[np.where(cntrs2>0)],
-                     colors='blue', linestyles='dashed',transform=ccrs.PlateCarree())
+                     colors='blue', linewidths=lw,linestyles='dashed',transform=ccrs.PlateCarree())
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
 
     contour = ax.contour(lons, lats_filt, vortadv_term_level, levels=cntrs2[np.where(cntrs2>0)],
-                     colors='red', linestyles='solid',transform=ccrs.PlateCarree())
+                     colors='red', linewidths=lw, linestyles='solid',transform=ccrs.PlateCarree())
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
 
 if plot_option == 16:
@@ -729,7 +761,7 @@ if plot_option == 17:
     cf = ax.contourf(lons, lats_filt, Qvec_term_level, levels=cntrs1, cmap="RdBu_r", transform=ccrs.PlateCarree())
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
-    cbar.set_label("x 10^-12 Pa-1 s-3")
+    cbar.set_label("x 10^-17 Pa-1 s-3")
 
     skip = 6
     cff = ax.quiver(X_filt[::skip, ::skip], Y_filt[::skip, ::skip],
@@ -737,14 +769,14 @@ if plot_option == 17:
            color='black', transform=ccrs.PlateCarree(),scale=2e-11)
 if plot_option == 18:
     overlay_windbarbs = True
-    scaling_factor = 10**14
+    scaling_factor = 10**13
     forcing_level = forcing_level*scaling_factor
     vortadv_term_level = vortadv_term_level*scaling_factor
     diff_tempadv_term_level = diff_tempadv_term_level*scaling_factor
 
-    cmin = -16
-    cmax = 16
-    cint = 1
+    cmin = -5
+    cmax = 5
+    cint = 0.2
   
     for ii in range(0,num_smoothing_iterations): 
         forcing_level = ndimage.gaussian_filter(forcing_level,0.75)
@@ -758,7 +790,7 @@ if plot_option == 18:
     cf = ax.contourf(lons, lats_filt, forcing_level, levels=cntrs1, cmap="RdBu_r", transform=ccrs.PlateCarree())
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
-    cbar.set_label("x 10^-14 s-3")
+    cbar.set_label("x 10^-13 s-3")
    
     contour = ax.contour(lons, lats_filt, diff_tempadv_term_level, levels=cntrs2[np.where(cntrs2>0)],
                      colors='blue', linestyles='dashed',transform=ccrs.PlateCarree())
@@ -805,9 +837,27 @@ if plot_option == 20:
 
 gl = ax.gridlines(draw_labels=True, linewidth=2, color='gray', alpha=0.3, linestyle='-',xlocs=np.arange(-180,181,45), ylocs=np.arange(0,90,10))
 if plot_region == 'CONUS':
-    ax.set_extent([-125, -65, 25, 50], crs=ccrs.PlateCarree()) # CONUS
+    ax.set_extent(
+        [-125,-65,25,50],
+        crs=ccrs.PlateCarree()
+    )
 elif plot_region == 'NAMERICA':
-    ax.set_extent([-145, -35, 25, 70], crs=ccrs.PlateCarree()) # North America
+    ax.set_extent(
+        [-145,-35,25,70],
+        crs=ccrs.PlateCarree()
+    )
+elif plot_region == 'NHEM':
+    ax.set_extent(
+        [-180,180,30,90],
+        crs=ccrs.PlateCarree()
+    )
+    overlay_windbarbs = False
+elif plot_region == 'ARCTIC':
+    ax.set_extent(
+        [-180,180,50,90],
+        crs=ccrs.PlateCarree()
+    )
+    overlay_windbarbs = False
 um.bold_labels(ax,label_fontsize)
 
 if overlay_windbarbs == True:
@@ -863,7 +913,7 @@ if plot_option == 16:
 if plot_option == 17:
     ax.set_title(f"{str(plot_pressure_levels[0])}-hPa QG Ascent from Q-vector Form (color fill) (*10^-17 Pa s-3)\n {analysis_time_title}\n  {valid_time_title} (Forecast hour {forecast_hour})", fontsize=14)
 if plot_option == 18:
-    ax.set_title(f"{str(plot_pressure_levels[0])}-hPa QG-$\chi$ RHS (color fill; reds = $\chi<0$) (*10^-14 s-3), diff. TADV (Dashed blue = $\chi < 0$), and $\zeta_a$ adv. (Solid red = $\chi < 0$)\n {analysis_time_title}\n  {valid_time_title} (Forecast hour {forecast_hour})", fontsize=14)
+    ax.set_title(f"{str(plot_pressure_levels[0])}-hPa QG-$\chi$ RHS (color fill; reds = $\chi<0$) (*10^-13 s-3), diff. TADV (Dashed blue = $\chi < 0$), and $\zeta_a$ adv. (Solid red = $\chi < 0$)\n {analysis_time_title}\n  {valid_time_title} (Forecast hour {forecast_hour})", fontsize=14)
 if plot_option == 19:
     ax.set_title(f"{str(plot_pressure_levels[0])}-hPa temperature advection (color fill) (K hr-1), temperature (Dashed red) (degC), and wind (barbs)\n {analysis_time_title}\n  {valid_time_title} (Forecast hour {forecast_hour})", fontsize=14)
 if plot_option == 20:

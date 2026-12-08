@@ -2772,7 +2772,9 @@ def compute_qg_HeightTendency_cartesian(
         forcing,
         vort_adv_term,
         diff_temp_adv_term,
-        sigma
+        sigma,
+        temp_adv,
+        vort_adv
     )
 
 def compute_qg_HeightTendency_latlon(u, v, T, lat, lon, p, f0, dp, R=287.0, a=6.371e6):
@@ -3188,7 +3190,7 @@ def find_tropopause(z, T):
 
     return np.nan
 
-def regrid_latlon2cartesian(lats,lons,field,dx,dy):
+def regrid_latlon2cartesian(lats,lons,field,dx,dy,cenlat,cenlon):
     from pyproj import Proj
     from pyproj import Transformer
     from scipy.interpolate import griddata
@@ -3209,8 +3211,8 @@ def regrid_latlon2cartesian(lats,lons,field,dx,dy):
         proj='lcc',
         lat_1=30,
         lat_2=60,
-        lat_0=45,
-        lon_0=-100,
+        lat_0=cenlat,
+        lon_0=cenlon,
         datum='WGS84'
     )
 
@@ -3254,7 +3256,7 @@ def regrid_latlon2cartesian(lats,lons,field,dx,dy):
 
 from scipy.interpolate import RegularGridInterpolator
 
-def setup_cartesian_regridder(lat2d, lon2d, dx, dy, plot_region):
+def setup_cartesian_regridder(lat2d, lon2d, dx, dy, plot_region, cenlat, cenlon):
 
     from pyproj import Proj, Transformer
     import numpy as np
@@ -3265,8 +3267,8 @@ def setup_cartesian_regridder(lat2d, lon2d, dx, dy, plot_region):
     if ( (plot_region == 'ARCTIC') or (plot_region == 'NHEM') ):
         proj = Proj(
             proj='stere',
-            lat_0=90,
-            lon_0=270,
+            lat_0=cenlat,
+            lon_0=cenlon,
             lat_ts=70,
             datum='WGS84'
         )
@@ -3275,8 +3277,8 @@ def setup_cartesian_regridder(lat2d, lon2d, dx, dy, plot_region):
             proj='lcc',
             lat_1=30,
             lat_2=60,
-            lat_0=45,
-            lon_0=-100,
+            lat_0=cenlat,
+            lon_0=cenlon,
             datum='WGS84'
         )
         
@@ -3298,7 +3300,7 @@ def setup_cartesian_regridder(lat2d, lon2d, dx, dy, plot_region):
         )
     elif plot_region == 'NHEM':
         mask = (
-            lat2d >= 15.
+            lat2d >= 20.
         )
     elif plot_region == 'ARCTIC':
         mask = (
@@ -3306,11 +3308,7 @@ def setup_cartesian_regridder(lat2d, lon2d, dx, dy, plot_region):
         )
     else:
         mask = np.isfinite(lat2d)
-
-
-    #print("lon range:",np.nanmin(lon2d),np.nanmax(lon2d))
-    #print("lat range:",np.nanmin(lat2d),np.nanmax(lat2d))
-    #print("points in mask:",np.sum(mask))
+ 
 
     xmin = np.nanmin(x_src[mask])
     xmax = np.nanmax(x_src[mask])

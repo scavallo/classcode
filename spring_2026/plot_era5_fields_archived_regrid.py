@@ -23,6 +23,7 @@ from mstats import *
 ####################################################
 # Define GFS file parameters
 era5_path = '/Users/scavallo/Documents/Work/Research/Students/Will_Durbin/ERA5/era5_pres_and_sfc_2026012506_2026012506.nc'
+#era5_path = '/Users/scavallo/Documents/Work/Research/Students/Will_Durbin/ERA5/era5_pres_and_sfc_2026012406_2026012406.nc'
 analysis_time = '2026012506'
 time_index = 0
 forecast_hour = '000'
@@ -31,13 +32,14 @@ dy = 20000. # y grid spacing in meters
 
 # Custom options
 overlay_windbarbs = True
-plot_region = 'CONUS' # CONUS, NAMERICA, or ARCTIC
-plot_circular = True # If True, then the plot will be circular (only works for ARCTIC region)
+plot_region = 'CONUS' # CONUS, NAMERICA, ARCTIC, or NHEM
+plot_circular = False # If True, then the plot will be circular (only works for ARCTIC region)
 plot_pressure_levels = [700,500,900] #[main_level, upper_level, lower_level] 
 windbarb_pressure_level = 700 # If overlay_windbarbs = True, then this is the pressure level for wind barbs that are plotted
 barb_interval = 20 # interval for wind barbs; only used if overlay_windbarbs = True
 num_smoothing_iterations = 1 # Number of smoothings passes to make field more synoptic-scale
-smoothing_level = 5 # sigma = L/dx where L is the minimum scale you want to see
+Lsmooth = 200 # Smoothing length scale in km
+smoothing_level = Lsmooth/(dx/1000.) # sigma = sigma = number of grid points; if dx is 20 km, this is equivalent to 100 km smoothing
 title_fontsize = 14
 label_fontsize = 14
 contour_fontsize = 10
@@ -62,9 +64,9 @@ imagedir = '/Users/scavallo/Documents/scripts/python_scripts/images/'
 figname_prefix = "test_cartesian_regrid_"
 
 # Generally do not change the setting below
-proj_latlon = [35. , -95.] # Do not change 
+#proj_latlon = [45. , -100.] # Do not change 
 
-plot_option = 15 # 0 to print file content to screen
+plot_option = 14 # 0 to print file content to screen
                 # 1 for 500 mb heights, 
                 # 2 for 500 and 1000 mb heights, 
                 # 3 for 1000:500 mb thickness; 
@@ -91,6 +93,11 @@ plot_option = 15 # 0 to print file content to screen
 ####################################################   
 figname = figname_prefix + analysis_time + '_f' + str(forecast_hour)
 print(figname)
+
+if  ( (plot_region == 'CONUS') or (plot_region == 'NAMERICA') ):
+    proj_latlon = [45. , -100.]
+elif ( (plot_region == 'ARCTIC')  or (plot_region == 'NHEM') ):
+    proj_latlon = [90. , 270.]
 
 # ---- ERA5 FILE ----
 dataset = xr.open_dataset(era5_path)
@@ -244,7 +251,6 @@ f = 2.*omeg_e*np.sin(np.deg2rad(Y))
 relv_mainlevel = dataset['vo'].sel(pressure_level=pressure_level_options[0]).squeeze()
 absv_mainlevel = (relv_mainlevel + f)*1e5
 
-
 thickness = heights_lowerlevel-heights_upperlevel
 
 print("Starting regridding to Cartesian grid...")
@@ -253,7 +259,9 @@ regridder = wm.setup_cartesian_regridder(
     X,
     dx,
     dy,
-    plot_region
+    plot_region,
+    proj_latlon[0],
+    proj_latlon[1]
 )
 
 X_cart   = regridder["X"]
@@ -332,8 +340,6 @@ if ( (plot_option == 15) or (plot_option == 16) or (plot_option == 17) or (plot_
     v_cart_3d = np.array(v_cart_3d)
     T_cart_3d = np.array(T_cart_3d)
 
-
-    #forcing, vort_adv_term, temp_adv_term = wm.compute_qg_forcing_cartesian(u_cart_3d,v_cart_3d,T_cart_3d,f0,parr,dx,dy,dp)
     forcing, vort_adv_term, temp_adv_term, sutcliffe_trenberth_term, Qvec_term, Qx, Qy, sigma, temp_adv, vort_adv = wm.compute_qg_forcing_cartesian(
         u_cart_3d,
         v_cart_3d,
@@ -358,6 +364,9 @@ if ( (plot_option == 15) or (plot_option == 16) or (plot_option == 17) or (plot_
     Qx_level = Qx[zindex,:,:].squeeze()
     Qy_level = Qy[zindex,:,:].squeeze()
 
+    j,i = np.unravel_index(np.nanargmax(forcing_level),forcing_level.shape)
+    print(lat_cart[j,i], lon_cart[j,i])
+
     print("Before Smoothing - forcing Min/Max:", np.nanmin(forcing_level), np.nanmax(forcing_level))
     print('forcing min/max:',np.nanmin(forcing_level),np.nanmax(forcing_level))
     print('forcing abs max:',np.nanmax(np.abs(forcing_level)))
@@ -375,6 +384,9 @@ if ( (plot_option == 15) or (plot_option == 16) or (plot_option == 17) or (plot_
     print('forcing min/max:',np.nanmin(forcing_level),np.nanmax(forcing_level))
     print('forcing abs max:',np.nanmax(np.abs(forcing_level)))
 
+    #np.save("forcing_cart_smooth.npy", forcing_level)
+    #exit()
+
     tmp = np.abs(forcing_level[np.isfinite(forcing_level)])
 
     print('n > eps:',np.sum(tmp > 2.2204e-16))
@@ -382,7 +394,7 @@ if ( (plot_option == 15) or (plot_option == 16) or (plot_option == 17) or (plot_
     aa = Qvec_term_level - forcing_level
 
 
-if ( (plot_option == 18) ):
+if ( (plot_option == 18) or (plot_option == 19) ):
     omeg_e = (2*np.pi) / (24*3600)
     f0 = 2.*omeg_e*np.sin(np.deg2rad(45.))
     nlat_tup = np.shape(np.array(lats))
@@ -407,7 +419,27 @@ if ( (plot_option == 18) ):
     vin = np.array(dataset['v']).squeeze()
     tin = np.array(dataset['t']).squeeze()
 
-    #forcing, vort_adv_term, temp_adv_term = wm.compute_qg_forcing_cartesian(u_cart_3d,v_cart_3d,T_cart_3d,f0,parr,dx,dy,dp)
+    nz = uin.shape[0]
+
+    u_cart_3d = []
+    v_cart_3d = []
+    T_cart_3d = []
+
+    for kk in range(nz):
+
+        utmp = wm.apply_cartesian_regridder(uin[kk,:,:],regridder)
+        vtmp = wm.apply_cartesian_regridder(vin[kk,:,:],regridder)
+        ttmp = wm.apply_cartesian_regridder(tin[kk,:,:],regridder)
+
+        u_cart_3d.append(utmp)
+        v_cart_3d.append(vtmp)
+        T_cart_3d.append(ttmp)
+
+    u_cart_3d = np.array(u_cart_3d)
+    v_cart_3d = np.array(v_cart_3d)
+    T_cart_3d = np.array(T_cart_3d)
+
+
     forcing, vort_adv_term, diff_temp_adv_term, sigma, temp_adv, vort_adv = wm.compute_qg_HeightTendency_cartesian(u_cart_3d, v_cart_3d, T_cart_3d, lat_cart, parr, f0, dx, dy, R=287.0)
 
     zindex = np.where(phPa == pressure_level_options[0])
@@ -416,6 +448,8 @@ if ( (plot_option == 18) ):
     vortadv_term_level = vort_adv_term[zindex,:,:].squeeze()
     diff_tempadv_term_level = diff_temp_adv_term[zindex,:,:].squeeze()
     sigma_level = sigma[zindex,:,:].squeeze()
+    tempadv_level = temp_adv[zindex,:,:].squeeze()
+    vortadv_level = vort_adv[zindex,:,:].squeeze()
 
     print("Before Smoothing - forcing Min/Max:", np.nanmin(forcing_level), np.nanmax(forcing_level))
     print('forcing min/max:',np.nanmin(forcing_level),np.nanmax(forcing_level))
@@ -425,36 +459,14 @@ if ( (plot_option == 18) ):
         vortadv_term_level = ndimage.gaussian_filter(vortadv_term_level,smoothing_level)
         diff_tempadv_term_level = ndimage.gaussian_filter(diff_tempadv_term_level,smoothing_level)
         sigma_level = ndimage.gaussian_filter(sigma_level,smoothing_level)
+        tempadv_level = ndimage.gaussian_filter(tempadv_level,smoothing_level)
+        vortadv_level = ndimage.gaussian_filter(vortadv_level,smoothing_level)
 
     print("After Smoothing - forcing Min/Max:", np.nanmin(forcing_level), np.nanmax(forcing_level))
     print('forcing min/max:',np.nanmin(forcing_level),np.nanmax(forcing_level))
     print('forcing abs max:',np.nanmax(np.abs(forcing_level)))
 
-if plot_option == 19:
-    uin = np.array(dataset['u']).squeeze()
-    vin = np.array(dataset['v']).squeeze()
-    tin = np.array(dataset['t']).squeeze()
-
-
-    phPa = dataset['pressure_level']
-    zindex = np.where(phPa == pressure_level_options[0])
-    uin_level = uin[zindex,:,:].squeeze()
-    vin_level = vin[zindex,:,:].squeeze()
-    tin_level = tin[zindex,:,:].squeeze()
-
-    dTdy, dTdx = wm.gradient_cartesian(
-        tin_level,
-        dy,
-        dx
-    )
-
-    tempadv_level = -(uin_level*dTdx +
-                      vin_level*dTdy)
-
     tempadv_level *= 3600.
-
-    for ii in range(0,-1): 
-        tempadv_level = ndimage.gaussian_filter(tempadv_level,3.75)
     
 
 absv_mainlevel = np.array(absv_mainlevel)
@@ -491,13 +503,16 @@ dtt = datetime.datetime.strptime(valid_time, '%Y%m%d%H')
 valid_time_title = 'Valid time: %s at %s UTC' % (dtt.strftime('%d %b %Y'), dtt.strftime('%H00'))  
 
 
-if plot_region == 'ARCTIC':
+if ( (plot_region == 'ARCTIC') or (plot_region == 'NHEM') ):
     xarg_plot = lon_cart
     yarg_plot = lat_cart
+    xarg_plot_cnt = X_cart
+    yarg_plot_cnt = Y_cart
 else:
     xarg_plot = X_cart
     yarg_plot = Y_cart
-
+    xarg_plot_cnt = X_cart
+    yarg_plot_cnt = Y_cart
     
 
 golden = (np.sqrt(5)+1.)/2.
@@ -505,17 +520,21 @@ golden = (np.sqrt(5)+1.)/2.
 # Figure 1
 ####################################################
 #proj = ccrs.NorthPolarStereo(central_longitude=-90)
-if plot_region == 'ARCTIC':
+if ( (plot_region == 'ARCTIC') or (plot_region == 'NHEM') ):
     proj = ccrs.NorthPolarStereo(
-        central_longitude=0.0
+        central_longitude=proj_latlon[1]
     )
     transform = ccrs.PlateCarree()
+    transform_cnt = proj
 else:
     proj = ccrs.LambertConformal(
         central_longitude=proj_latlon[1],
         central_latitude=proj_latlon[0]
     ) 
     transform = proj 
+    transform_cnt = proj
+
+
 fig = plt.figure(figsize=(14., 14./golden), dpi=128)  
 ax = fig.add_axes([0.1, 0.1, 0.8, 0.8],projection=proj)
 if ( (plot_region == 'ARCTIC') and (plot_circular == True) ):
@@ -552,14 +571,14 @@ if ( (plot_option == 1) or (plot_option == 2) ):
     cntrs1 = np.arange(5040,6000,60)
     cntrs2 = np.arange(0,2000,60)    
 
-    contour = ax.contour(xarg_plot, yarg_plot, levels=cntrs1,
-                     colors='black', transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, levels=cntrs1,
+                     colors='black', transform=transform_cnt)
     ax.clabel(contour, cntrs1, inline=False, inline_spacing=0.01,fontsize=contour_fontsize)
     
 
 if plot_option == 2:
-    contour = ax.contour(xarg_plot, yarg_plot, levels=cntrs2,
-                     colors='black', linestyles='dashed', transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, levels=cntrs2,
+                     colors='black', linestyles='dashed', transform=transform_cnt)
     ax.clabel(contour, cntrs2, colors='black', inline=False, inline_spacing=0.01,fontsize=contour_fontsize)
 
 if plot_option == 3:
@@ -569,14 +588,14 @@ if plot_option == 3:
     cntrs3 = np.arange(5040,6000,60)
 
 
-    contour = ax.contour(xarg_plot, yarg_plot, levels=cntrs1,
-                     colors='blue', linestyles='dashed',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, levels=cntrs1,
+                     colors='blue', linestyles='dashed',transform=transform_cnt)
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
-    contour = ax.contour(xarg_plot, yarg_plot, levels=[5400],
-                     colors='blue', linestyles='solid',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, levels=[5400],
+                     colors='blue', linestyles='solid',transform=transform_cnt)
     ax.clabel(contour, [5400], inline=False, inline_spacing = 0.01, fontsize=contour_fontsize)
-    contour = ax.contour(xarg_plot, yarg_plot, levels=cntrs2,
-                     colors='red', linestyles='dashed',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, levels=cntrs2,
+                     colors='red', linestyles='dashed',transform=transform_cnt)
     ax.clabel(contour, cntrs2, colors='black', inline=False, inline_spacing=0.01,fontsize=contour_fontsize) 
     
 
@@ -585,51 +604,51 @@ if plot_option == 4:
     overlay_windbarbs = False
     cntrs1 = np.arange(892,1060,4)
     cntrs2 = np.arange(5040,6000,60)
-    contour = ax.contour(xarg_plot, yarg_plot, slp, levels=cntrs1,
-                     colors='black', linestyles='solid', transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, slp, levels=cntrs1,
+                     colors='black', linestyles='solid', transform=transform_cnt)
     ax.clabel(contour, cntrs1, colors='black', inline=False, inline_spacing=0.01,fontsize=contour_fontsize)
-    contour = ax.contour(xarg_plot, yarg_plot, heights_mainlevel, levels=cntrs2,
-                     colors='blue', linestyles='solid', transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, heights_mainlevel, levels=cntrs2,
+                     colors='blue', linestyles='solid', transform=transform_cnt)
     ax.clabel(contour, cntrs2, colors='black', inline=False, inline_spacing=0.01,fontsize=contour_fontsize)
 
 if plot_option == 5:
     overlay_windbarbs = True
     cntrs1 = np.arange(892,1060,4)
-    contour = ax.contour(xarg_plot, yarg_plot, slp, levels=cntrs1,
-                     colors='black', linestyles='solid', transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, slp, levels=cntrs1,
+                     colors='black', linestyles='solid', transform=transform_cnt)
     ax.clabel(contour, cntrs1, colors='black', inline=False, inline_spacing=0.01,fontsize=contour_fontsize)
 if plot_option == 6:
     overlay_windbarbs = True
     t2m_degC = t2m - 273.15
     cntrs1 = np.arange(-60,65,5)
-    contour = ax.contour(xarg_plot, yarg_plot, t2m_degC, levels=cntrs1,
-                     colors='red', linestyles='solid', transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, t2m_degC, levels=cntrs1,
+                     colors='red', linestyles='solid', transform=transform_cnt)
     ax.clabel(contour, cntrs1, colors='black', fmt = '%i', inline=False, inline_spacing=0.01,fontsize=contour_fontsize)
 if plot_option == 7:
     overlay_windbarbs = True
     temps850_degC = temps_mainlevel - 273.15
     cntrs1 = np.arange(-80,85,2)
-    contour = ax.contour(xarg_plot, yarg_plot, temps850_degC, levels=cntrs1,
-                     colors='red', linestyles='solid', transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, temps850_degC, levels=cntrs1,
+                     colors='red', linestyles='solid', transform=transform_cnt)
     ax.clabel(contour, cntrs1, colors='black', fmt = '%i', inline=False, inline_spacing=0.01,fontsize=contour_fontsize)
 if plot_option == 8:
     overlay_windbarbs = True
     cntrs1 = np.arange(1000,2000,50)
     cntrs2 = np.arange(0,2000,60)    
 
-    contour = ax.contour(xarg_plot, yarg_plot, heights_mainlevel, levels=cntrs1, colors='black', transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, heights_mainlevel, levels=cntrs1, colors='black', transform=transform_cnt)
     ax.clabel(contour, cntrs1, inline=False, inline_spacing=0.01,fontsize=contour_fontsize)
 if plot_option == 9:
     overlay_windbarbs = True
    
-    cf = ax.contourf(xarg_plot, yarg_plot, absv_mainlevel, levels=np.arange(5, 50, 5), cmap="gist_heat_r", transform=transform)
+    cf = ax.contourf(xarg_plot_cnt, yarg_plot_cnt, absv_mainlevel, levels=np.arange(5, 50, 5), cmap="gist_heat_r", transform=transform_cnt)
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     cbar.set_label("500 mb Vorticity (1/s)")
 if plot_option == 10:
     overlay_windbarbs = True
    
-    cf = ax.contourf(xarg_plot, yarg_plot, absv_mainlevel, levels=np.arange(5, 50, 5), cmap="gist_heat_r", transform=transform)
+    cf = ax.contourf(xarg_plot_cnt, yarg_plot_cnt, absv_mainlevel, levels=np.arange(5, 50, 5), cmap="gist_heat_r", transform=transform_cnt)
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     cbar.set_label("700 mb Vorticity (1/s)")
@@ -637,21 +656,21 @@ if plot_option == 10:
     cntrs1 = np.arange(4020,5400,30)
     cntrs2 = np.arange(5430,5800,30)    
 
-    contour = ax.contour(xarg_plot, yarg_plot, thickness, levels=cntrs1,
-                     colors='blue', linestyles='dashed',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, thickness, levels=cntrs1,
+                     colors='blue', linestyles='dashed',transform=transform_cnt)
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
-    contour = ax.contour(xarg_plot, yarg_plot, thickness, levels=[5400],
-                     colors='blue', linestyles='solid',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, thickness, levels=[5400],
+                     colors='blue', linestyles='solid',transform=transform_cnt)
     ax.clabel(contour, [5400], inline=False, inline_spacing = 0.01, fontsize=contour_fontsize)
-    contour = ax.contour(xarg_plot, yarg_plot, thickness, levels=cntrs2,
-                     colors='red', linestyles='dashed',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, thickness, levels=cntrs2,
+                     colors='red', linestyles='dashed',transform=transform_cnt)
     ax.clabel(contour, cntrs2, colors='black', inline=False, inline_spacing=0.01,fontsize=contour_fontsize) 
 if plot_option == 11:
     overlay_windbarbs = True
     temps700_degC = temps_mainlevel - 273.15
     cntrs1 = np.arange(-20,20,1)
     
-    cf = ax.contourf(xarg_plot, yarg_plot, temps700_degC, levels=cntrs1, cmap="RdBu_r", transform=transform)
+    cf = ax.contourf(xarg_plot_cnt, yarg_plot_cnt, temps700_degC, levels=cntrs1, cmap="RdBu_r", transform=transform)
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     cbar.set_label(r"700 hPa temperature ($^{\circ}$C)")
@@ -660,7 +679,7 @@ if plot_option == 12:
    
     cntrs1 = np.arange(2700,3330,30)
 
-    cf = ax.contourf(xarg_plot, yarg_plot, heights_mainlevel, levels=cntrs1, cmap="RdBu_r", transform=transform)
+    cf = ax.contourf(xarg_plot_cnt, yarg_plot_cnt, heights_mainlevel, levels=cntrs1, cmap="RdBu_r", transform=transform_cnt)
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     cbar.set_label("700 mb heights (m)")
@@ -668,8 +687,8 @@ if plot_option == 12:
     cntrs2 = np.arange(-60,40,2)   
     temps700_degC = temps_mainlevel - 273.15 
 
-    contour = ax.contour(xarg_plot, yarg_plot, temps700_degC, levels=cntrs2,
-                     colors='red', linestyles='dashed',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, temps700_degC, levels=cntrs2,
+                     colors='red', linestyles='dashed',transform=transform_cnt)
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
 if plot_option == 13:
     overlay_windbarbs = True   
@@ -677,49 +696,73 @@ if plot_option == 13:
 
     cntrs1 = np.arange(10,71,5)
 
-    cf = ax.contourf(xarg_plot, yarg_plot, total_deformation, levels=cntrs1, cmap="viridis", transform=transform)
+    cf = ax.contourf(xarg_plot_cnt, yarg_plot_cnt, total_deformation, levels=cntrs1, cmap="viridis", transform=transform)
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     cbar.set_label("Deformation (1/s)")
    
-    contour = ax.contour(xarg_plot, yarg_plot, stretching_deformation, levels=cntrs1,
-                     colors='blue', linestyles='dashed',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, stretching_deformation, levels=cntrs1,
+                     colors='blue', linestyles='dashed',transform=transform_cnt)
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
 
-    contour = ax.contour(xarg_plot, yarg_plot, shearing_deformation, levels=cntrs1,
-                     colors='red', linestyles='solid',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, shearing_deformation, levels=cntrs1,
+                     colors='red', linestyles='solid',transform=transform_cnt)
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
 if plot_option == 14:
     overlay_windbarbs = True   
     cmax = 6
     um.filter_numeric_nans(fronto_unit,cmax,cmax,'high')
 
-
     cntrs1 = np.arange(0.1,cmax+0.1,0.1)
     cntrs2 = np.arange(10,71,5)
     cntrs3 = np.arange(-60,60,2)
 
-    cf = ax.contourf(xarg_plot, yarg_plot, fronto_unit, levels=cntrs1, cmap="hot_r", transform=tranform)
+    if ( (plot_region == 'ARCTIC') or (plot_region == 'NHEM') ):
+        cf = ax.pcolormesh(
+            xarg_plot,
+            yarg_plot,
+            fronto_unit,
+            vmin=cmin,
+            vmax=cmax,
+            shading='auto',
+            cmap='RdBu_r',
+            transform=transform
+    )
+    elif plot_region == 'TEST':
+        cmax = np.nanpercentile(np.abs(forcing_level),99)
+
+        cf = ax.pcolormesh(
+            xarg_plot,
+            yarg_plot,
+            fronto_unit,
+            vmin=-cmax,
+            vmax=cmax,
+            shading='auto',
+            cmap='RdBu_r',
+            transform=transform
+        )
+    else:
+        cf = ax.contourf(xarg_plot, yarg_plot, fronto_unit, levels=cntrs1, cmap="RdBu_r",extend='both',transform=transform)
+
+    #cf = ax.contourf(xarg_plot_cnt, yarg_plot_cnt, fronto_unit, levels=cntrs1, cmap="hot_r", transform=transform)
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     cbar.set_label("K / (100 km * 3 h)")
 
     temps_degC = temps_mainlevel - 273.15
 
-    contour = ax.contour(xarg_plot, yarg_plot, temps_degC, levels=cntrs3, colors='red',linestyles='dashed',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, temps_degC, levels=cntrs3, colors='red',linestyles='dashed',transform=transform_cnt)
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
    
-    contour = ax.contour(xarg_plot, yarg_plot, stretching_deformation, levels=cntrs2,
-                     colors='blue', linestyles='dashed',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, stretching_deformation, levels=cntrs2,
+                     colors='blue', linestyles='dashed',transform=transform_cnt)
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
 
-    contour = ax.contour(xarg_plot, yarg_plot, shearing_deformation, levels=cntrs2,
-                     colors='green', linestyles='solid',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, shearing_deformation, levels=cntrs2,
+                     colors='green', linestyles='solid',transform=transform_cnt)
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
 
 if plot_option == 15:
-
-
     overlay_windbarbs = True
     scaling_factor = 10**17
     forcing_level = forcing_level*scaling_factor
@@ -747,12 +790,12 @@ if plot_option == 15:
     print("lon_cart min/max:",np.nanmin(lon_cart),np.nanmax(lon_cart))
     print("lat_cart min/max:",np.nanmin(lat_cart),np.nanmax(lat_cart))
 
-    print("Qvec_term_level:", np.nanmax(np.abs(Qvec_term_level)))
-    print("forcing_level:", np.nanmax(np.abs(forcing_level)))
+    print("Qvec_term_level:", np.nanmin(Qvec_term_level), np.nanmax(Qvec_term_level)),np.nanmax(np.abs(Qvec_term_level))
+    print("forcing_level:", np.nanmin(forcing_level), np.nanmax(forcing_level),np.nanmax(np.abs(forcing_level)))
 
     print(np.nanmax(np.abs(np.diff(xarg_plot,axis=1))))
 
-    if plot_region == 'ARCTIC':
+    if ( (plot_region == 'ARCTIC') or (plot_region == 'NHEM') ):
         cf = ax.pcolormesh(
             xarg_plot,
             yarg_plot,
@@ -763,22 +806,32 @@ if plot_option == 15:
             cmap='RdBu_r',
             transform=transform
     )
-    else:
+    elif plot_region == 'TEST':
+        cmax = np.nanpercentile(np.abs(forcing_level),99)
 
+        cf = ax.pcolormesh(
+            xarg_plot,
+            yarg_plot,
+            forcing_level,
+            vmin=-cmax,
+            vmax=cmax,
+            shading='auto',
+            cmap='RdBu_r',
+            transform=transform
+        )
+    else:
         cf = ax.contourf(xarg_plot, yarg_plot, forcing_level, levels=cntrs1, cmap="RdBu_r",extend='both',transform=transform)
-        #cf = ax.contourf(X_cart, Y_cart, forcing_level, cmap="RdBu_r", transform)
-        #cf = ax.contourf(lon_plot,lat_cart,forcing_level,levels=np.linspace(-2,2,21),cmap="RdBu_r",extend='both',transform=transform)
-        # Add colorbar
+
     
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     cbar.set_label("x 10^-17 Pa-1 s-3")
    
-    contour = ax.contour(xarg_plot, yarg_plot, tempadv_term_level, levels=cntrs2[np.where(cntrs2>0)],
-                     colors='blue', linestyles='dashed',extend='both',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, tempadv_term_level, levels=cntrs2[np.where(cntrs2>0)],
+                     colors='blue', linestyles='dashed',extend='both',transform=transform_cnt)
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
 
-    contour = ax.contour(xarg_plot, yarg_plot, vortadv_term_level, levels=cntrs2[np.where(cntrs2>0)],
-                     colors='red', linestyles='solid',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, vortadv_term_level, levels=cntrs2[np.where(cntrs2>0)],
+                     colors='red', linestyles='solid',transform=transform_cnt)
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
 
 if plot_option == 16:
@@ -790,18 +843,40 @@ if plot_option == 16:
     cmin = -2.5
     cmax = 2.5
     cint = 0.1
-    sutcliffe_trenberth_term_level = um.filter_numeric_nans(sutcliffe_trenberth_term_level,cmax,cmax,'high')
-    sutcliffe_trenberth_term_level = um.filter_numeric_nans(sutcliffe_trenberth_term_level,cmin,cmin,'low')
-  
-    for ii in range(0,num_smoothing_iterations): 
-       sutcliffe_trenberth_term_level = ndimage.gaussian_filter(sutcliffe_trenberth_term_level,0.75)
   
 
     cntrs1 = np.arange(cmin,cmax+cint,cint)
     cint2 = 3*cint
     cntrs2 = np.arange(cmin,cmax+cint2,cint2)
 
-    cf = ax.contourf(xarg_plot, yarg_plot, sutcliffe_trenberth_term_level, levels=cntrs1, cmap="RdBu_r", transform=transform)
+    if ( (plot_region == 'ARCTIC') or (plot_region == 'NHEM') ):
+        cf = ax.pcolormesh(
+            xarg_plot,
+            yarg_plot,
+            sutcliffe_trenberth_term_level,
+            vmin=cmin,
+            vmax=cmax,
+            shading='auto',
+            cmap='RdBu_r',
+            transform=transform
+     )
+    elif plot_region == 'TEST':
+        cmax = np.nanpercentile(np.abs(forcing_level),99)
+
+        cf = ax.pcolormesh(
+            xarg_plot,
+            yarg_plot,
+            sutcliffe_trenberth_term_level,
+            vmin=-cmax,
+            vmax=cmax,
+            shading='auto',
+            cmap='RdBu_r',
+            transform=transform
+        )
+    else:
+        cf = ax.contourf(xarg_plot, yarg_plot, sutcliffe_trenberth_term_level, levels=cntrs1, cmap="RdBu_r",extend='both',transform=transform)
+
+    #cf = ax.contourf(xarg_plot, yarg_plot, sutcliffe_trenberth_term_level, levels=cntrs1, cmap="RdBu_r", transform=transform)
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     #cbar.set_label("x 10^12 Pa s-1 m-1")
@@ -829,15 +904,39 @@ if plot_option == 17:
     Qy_level = um.filter_numeric_nans(Qy_level,qy_ceil,qy_ceil,'high')
     Qy_level = um.filter_numeric_nans(Qy_level,qy_floor,qy_floor,'low')
   
-    for ii in range(0,num_smoothing_iterations): 
-       Qvec_term_level = ndimage.gaussian_filter(Qvec_term_level,0.75)
-  
 
     cntrs1 = np.arange(cmin,cmax+cint,cint)
     cint2 = 3*cint
     cntrs2 = np.arange(cmin,cmax+cint2,cint2)
 
-    cf = ax.contourf(xarg_plot, yarg_plot, Qvec_term_level, levels=cntrs1, cmap="RdBu_r", transform=transform)
+    if ( (plot_region == 'ARCTIC') or (plot_region == 'NHEM') ):
+        cf = ax.pcolormesh(
+            xarg_plot,
+            yarg_plot,
+            Qvec_term_level,
+            vmin=cmin,
+            vmax=cmax,
+            shading='auto',
+            cmap='RdBu_r',
+            transform=transform
+    )
+    elif plot_region == 'TEST':
+        cmax = np.nanpercentile(np.abs(forcing_level),99)
+
+        cf = ax.pcolormesh(
+            xarg_plot,
+            yarg_plot,
+            Qvec_term_level,
+            vmin=-cmax,
+            vmax=cmax,
+            shading='auto',
+            cmap='RdBu_r',
+            transform=transform
+        )
+    else:
+        cf = ax.contourf(xarg_plot, yarg_plot, Qvec_term_level, levels=cntrs1, cmap="RdBu_r",extend='both',transform=transform)
+
+    #cf = ax.contourf(xarg_plot, yarg_plot, Qvec_term_level, levels=cntrs1, cmap="RdBu_r", transform=transform)
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     #cbar.set_label("x 10^12 Pa s-1 m-1")
@@ -858,34 +957,87 @@ if plot_option == 18:
     cmax = 16
     cint = 1
   
-    for ii in range(0,num_smoothing_iterations): 
-        forcing_level = ndimage.gaussian_filter(forcing_level,0.75)
-        vortadv_term_level = ndimage.gaussian_filter(vortadv_term_level,0.75)
-        diff_tempadv_term_level = ndimage.gaussian_filter(diff_tempadv_term_level,0.75)
   
     cntrs1 = np.arange(cmin,cmax+cint,cint)
     cint2 = 3*cint
     cntrs2 = np.arange(cmin,cmax+cint2,cint2)
 
-    cf = ax.contourf(xarg_plot, yarg_plot, forcing_level, levels=cntrs1, cmap="RdBu_r", transform=transform)
+    if ( (plot_region == 'ARCTIC') or (plot_region == 'NHEM') ):
+        cf = ax.pcolormesh(
+            xarg_plot,
+            yarg_plot,
+            forcing_level,
+            vmin=cmin,
+            vmax=cmax,
+            shading='auto',
+            cmap='RdBu_r',
+            transform=transform
+    )
+    elif plot_region == 'TEST':
+        cmax = np.nanpercentile(np.abs(forcing_level),99)
+
+        cf = ax.pcolormesh(
+            xarg_plot,
+            yarg_plot,
+            forcing_level,
+            vmin=-cmax,
+            vmax=cmax,
+            shading='auto',
+            cmap='RdBu_r',
+            transform=transform
+        )
+    else:
+        cf = ax.contourf(xarg_plot, yarg_plot, forcing_level, levels=cntrs1, cmap="RdBu_r",extend='both',transform=transform)
+
+    #cf = ax.contourf(xarg_plot, yarg_plot, forcing_level, levels=cntrs1, cmap="RdBu_r", transform=transform)
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     cbar.set_label("x 10^14 s-3")
    
-    contour = ax.contour(xarg_plot, yarg_plot, diff_tempadv_term_level, levels=cntrs2[np.where(cntrs2>0)],
-                     colors='blue', linestyles='dashed',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, diff_tempadv_term_level, levels=cntrs2[np.where(cntrs2>0)],
+                     colors='blue', linestyles='dashed',transform=transform_cnt)
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
 
-    contour = ax.contour(xarg_plot, yarg_plot, vortadv_term_level, levels=cntrs2[np.where(cntrs2>0)],
-                     colors='red', linestyles='solid',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, vortadv_term_level, levels=cntrs2[np.where(cntrs2>0)],
+                     colors='red', linestyles='solid',transform=transform_cnt)
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
 
 if plot_option == 19:
     overlay_windbarbs = True
 
-    cntrs1 = np.arange(-4,4,0.1)
+    cmin = -4
+    cmax = 4
+    cint = 0.1
+    cntrs1 = np.arange(-cmin,cmax,cint)
 
-    cf = ax.contourf(xarg_plot, yarg_plot, tempadv_level, levels=cntrs1, cmap="RdBu_r", transform=transform)
+    if ( (plot_region == 'ARCTIC') or (plot_region == 'NHEM') ):
+        cf = ax.pcolormesh(
+            xarg_plot,
+            yarg_plot,
+            tempadv_level,
+            vmin=cmin,
+            vmax=cmax,
+            shading='auto',
+            cmap='RdBu_r',
+            transform=transform
+    )
+    elif plot_region == 'TEST':
+        cmax = np.nanpercentile(np.abs(forcing_level),99)
+
+        cf = ax.pcolormesh(
+            xarg_plot,
+            yarg_plot,
+            tempadv_level,
+            vmin=-cmax,
+            vmax=cmax,
+            shading='auto',
+            cmap='RdBu_r',
+            transform=transform
+        )
+    else:
+        cf = ax.contourf(xarg_plot, yarg_plot, tempadv_level, levels=cntrs1, cmap="RdBu_r",extend='both',transform=transform)
+
+    #cf = ax.contourf(xarg_plot, yarg_plot, tempadv_level, levels=cntrs1, cmap="RdBu_r", transform=transform)
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     cbar.set_label("700-hPa temperature advection (K/hr)")
@@ -893,17 +1045,47 @@ if plot_option == 19:
     cntrs2 = np.arange(-60,40,2)   
     temps700_degC = temps_mainlevel - 273.15 
 
-    contour = ax.contour(xarg_plot, yarg_plot, temps700_degC, levels=cntrs2,
-                     colors='red', linestyles='dashed',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, temps700_degC, levels=cntrs2,
+                     colors='red', linestyles='dashed',transform=transform_cnt)
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
 if plot_option == 20:
     overlay_windbarbs = True
 
-    cntrs1 = np.arange(1,3.6,0.05)
+    cmin = 1
+    cmax = 3.6
+    cint = 0.05 
+    cntrs1 = np.arange(cmin,cmax,cint)
 
     sigma_level = sigma_level*10**6
 
-    cf = ax.contourf(xarg_plot, yarg_plot, sigma_level, levels=cntrs1, cmap="RdBu_r", transform=transform)
+    if ( (plot_region == 'ARCTIC') or (plot_region == 'NHEM') ):
+        cf = ax.pcolormesh(
+            xarg_plot,
+            yarg_plot,
+            sigma_level,
+            vmin=cmin,
+            vmax=cmax,
+            shading='auto',
+            cmap='RdBu_r',
+            transform=transform
+    )
+    elif plot_region == 'TEST':
+        cmax = np.nanpercentile(np.abs(forcing_level),99)
+
+        cf = ax.pcolormesh(
+            xarg_plot,
+            yarg_plot,
+            sigma_level,
+            vmin=-cmax,
+            vmax=cmax,
+            shading='auto',
+            cmap='RdBu_r',
+            transform=transform
+        )
+    else:
+        cf = ax.contourf(xarg_plot, yarg_plot, sigma_level, levels=cntrs1, cmap="RdBu_r",extend='both',transform=transform)
+
+    #cf = ax.contourf(xarg_plot, yarg_plot, sigma_level, levels=cntrs1, cmap="RdBu_r", transform=transform)
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     cbar.set_label("700-hPa Sigma (*10^6 K kg-2 m^4 s^2)")
@@ -911,8 +1093,10 @@ if plot_option == 20:
     cntrs2 = np.arange(-60,40,2)   
     temps700_degC = temps_mainlevel - 273.15 
 
-    contour = ax.contour(xarg_plot, yarg_plot, temps700_degC, levels=cntrs2,
-                     colors='red', linestyles='dashed',transform=transform)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, temps700_degC, levels=cntrs2,
+                     colors='red', linestyles='dashed',transform=transform_cnt)
+    contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, temps700_degC, levels=cntrs2,
+                     colors='red', linestyles='dashed',transform=transform_cnt)
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
 
 gl = ax.gridlines(draw_labels=True, linewidth=2, color='gray', alpha=0.3, linestyle='-',xlocs=np.arange(-180,181,45), ylocs=np.arange(0,90,10))
@@ -926,11 +1110,18 @@ elif plot_region == 'NAMERICA':
         [-145,-35,25,70],
         crs=ccrs.PlateCarree()
     )
+elif plot_region == 'NHEM':
+    ax.set_extent(
+        [-180,180,30,90],
+        crs=ccrs.PlateCarree()
+    )
+    overlay_windbarbs = False
 elif plot_region == 'ARCTIC':
     ax.set_extent(
         [-180,180,50,90],
         crs=ccrs.PlateCarree()
     )
+    overlay_windbarbs = False
 um.bold_labels(ax,label_fontsize)
 
 if overlay_windbarbs == True:
