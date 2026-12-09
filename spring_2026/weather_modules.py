@@ -954,6 +954,33 @@ def _get_gradients(u, v, dx, dy):
     dvdx, dvdy = np.gradient(v, dx, dy)
     return dudx, dudy, dvdx, dvdy
 
+
+def d_dx_centered(f, dx_3d, axis=2):
+    """d/dx where x is longitude axis (axis=1). Returns same shape as f."""
+    df = np.zeros_like(f)
+    # interior points: central difference with local dx (dx varies with lon and lat)
+    # dx_2d has shape (nlat, nlon)
+    # forward/backward on boundaries
+    # central interior
+    df[:,:, 1:-1] = (f[:,:, 2:] - f[:,:, :-2]) / (dx_3d[:,:, 2:] + dx_3d[:,:, :-2]) 
+    # first column (forward)
+    df[:,:, 0] = (f[:,:, 1] - f[:,:, 0]) / dx_3d[:,:, 0]
+    # last column (backward)
+    df[:,:, -1] = (f[:,:, -1] - f[:,:, -2]) / dx_3d[:,:, -1]
+    return df
+
+def d_dy_centered(f, dy_3d, axis=1):
+    """d/dy where y is latitude axis (axis=0). Returns same shape as f."""
+    df = np.zeros_like(f)
+    # interior central
+    # dy is 1D length nlat; expand to (nlat, nlon) by broadcasting
+    df[:,1:-1, :] = (f[:,2:, :] - f[:,:-2, :]) / (dy_3d[:,2:, :] + dy_3d[:,:-2, :]) 
+    # first row (forward)
+    df[:,0, :] = (f[:,1, :] - f[:,0, :]) / dy_3d[:,0, :]
+    # last row (backward)
+    df[:,-1, :] = (f[:,-1, :] - f[:,-2, :]) / dy_3d[:,-1, :]
+    return df
+
 def vertical_vorticity(u, v, dx, dy, grid_opt):
     '''
 Calculate the vertical vorticity of the horizontal wind. The grid

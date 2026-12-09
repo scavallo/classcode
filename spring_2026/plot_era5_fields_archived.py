@@ -28,36 +28,38 @@ forecast_hour = '000'
 
 # Custom options
 overlay_windbarbs = True
-plot_region = 'ARCTIC' # CONUS, NAMERICA, NHEM, or ARCTIC
+plot_region = 'CONUS' # CONUS, NAMERICA, NHEM, or ARCTIC
 plot_pressure_levels = [700,500,900] #[main_level, upper_level, lower_level] 
 windbarb_pressure_level = 700 # If overlay_windbarbs = True, then this is the pressure level for wind barbs that are plotted
 barb_interval = 10 # interval for wind barbs; only used if overlay_windbarbs = True
 num_smoothing_iterations = 1 # Number of smoothings passes to make field more synoptic-scale
 smoothing_level = 8 #3.75 # sigma = number of grid points; dx is around 21 km for ERA5 data at 0.25 degree spacing
+polar_filter_lat = 85.5 # Latitude north of which data is filtered out for plotting
 title_fontsize = 14
 label_fontsize = 14
 contour_fontsize = 10
 
 imagedir = '/Users/scavallo/Documents/scripts/python_scripts/images/'
 #imagedir = '/Users/scavallo/Documents/Work/Research/Students/Will_Durbin/images/'
-#figname_prefix = f"era5_700t_700ghgt_" 
-#figname_prefix = f"era5_1000ghgt_500ghgt_"
-#figname_prefix = f"era5_850temperature_850wind_"
-#figname_prefix = f"era5_deformation_850mb_"
-#figname_prefix = f"era5_frontogenesis_700mb_"
-#figname_prefix = f"era5_1000:500thickness_"
-#figname_prefix = f"era5_850hPaTemp_"
-#figname_prefix = f"era5_700hPa_ghgt_temp_wind"
-#figname_prefix = f"era5_qgomegaTraditional_700mb_"
-#figname_prefix = f"era5_qgomegaSutcliffeTrenberth_700mb_"
-#figname_prefix = f"era5_qgomegaQvec_700mb_"
-#figname_prefix = f"era5_qgheighttendency_500mb_"
-#figname_prefix = f"era5_500ghgt_slp_"
-#figname_prefix = f"era5_850tadv_temp_"
-#figname_prefix = f"era5_qgstaticstability_850mb_"
+#figname_prefix = f"era5_700t_700ghgt_latlon_" 
+#figname_prefix = f"era5_1000ghgt_500ghgt_latlon_"
+#figname_prefix = f"era5_850temperature_850wind_latlon_"
+#figname_prefix = f"era5_deformation_700mb_latlon_"
+#figname_prefix = f"era5_frontogenesis_700mb_latlon_"
+#figname_prefix = f"era5_1000:500thickness_latlon_"
+#figname_prefix = f"era5_700vort_1000:500thickness_latlon_"
+#figname_prefix = f"era5_700hPaTemp_latlon_"
+#figname_prefix = f"era5_700hPa_ghgt_temp_wind_latlon_"
+#figname_prefix = f"era5_qgomegaTraditional_700mb_latlon_"
+#figname_prefix = f"era5_qgomegaSutcliffeTrenberth_700mb_latlon_"
+#figname_prefix = f"era5_qgomegaQvec_700mb_latlon_"
+#figname_prefix = f"era5_qgheighttendency_500mb_latlon_"
+#figname_prefix = f"era5_500ghgt_slp_latlon_"
+#figname_prefix = f"era5_700tadv_temp_latlon_"
+#figname_prefix = f"era5_qgstaticstability_700mb_latlon_"
 figname_prefix = "test_latlon"
 
-plot_option = 15 # 0 to print file content to screen
+plot_option = 16 # 0 [not currently a valid option],
                 # 1 for 500 mb heights, 
                 # 2 for 500 and 1000 mb heights, 
                 # 3 for 1000:500 mb thickness; 
@@ -129,7 +131,7 @@ if plot_option == 14:
     fronto = np.array(fronto)
     fronto_unit = fronto*1000*3600*300
     for ii in range(0,num_smoothing_iterations): 
-        fronto_unit = ndimage.gaussian_filter(fronto_unit,0.75)
+        fronto_unit = ndimage.gaussian_filter(fronto_unit,smoothing_level)
 
     mstats(fronto_unit)
 
@@ -242,27 +244,12 @@ absv_mainlevel = (relv_mainlevel + f)*1e5
 
 thickness = heights_lowerlevel-heights_upperlevel
 
-dx = 20000.
-dy = 20000.
-print("Starting regridding to Cartesian grid...")
-regridder = wm.setup_cartesian_regridder(
-    Y,
-    X,
-    dx,
-    dy,
-    plot_region,
-    proj_latlon[0],
-    proj_latlon[1]
-)
-
-X_cart   = regridder["X"]
-Y_cart   = regridder["Y"]
-lat_cart = regridder["lat_cart"]
-lon_cart = regridder["lon_cart"]
-
-print("X_cart.shape:", X_cart.shape)
-print("Lon cart min/max:", np.nanmin(lon_cart), np.nanmax(lon_cart))
-print("Lat cart min/max:", np.nanmin(lat_cart), np.nanmax(lat_cart))
+# Polar filter
+valid = np.abs(lats < polar_filter_lat)
+thickness = thickness[valid,:]
+X_filt = X[valid,:]    
+Y_filt = Y[valid,:]
+lats_filt = lats[valid]
 
 
 if ( (plot_option == 15) or (plot_option == 16) or (plot_option == 17) or (plot_option == 20) ):
@@ -294,14 +281,14 @@ if ( (plot_option == 15) or (plot_option == 16) or (plot_option == 17) or (plot_
     tin = np.array(dataset['t']).squeeze()
 
     # Polar filter
-    valid = np.abs(lats < 85.5)
+    #valid = np.abs(lats < 85.5)
     uin = uin[:, valid, :]
     vin = vin[:, valid, :]
     tin = tin[:, valid, :]
-    thickness = thickness[valid,:]
-    X_filt = X[valid,:]    
-    Y_filt = Y[valid,:]
-    lats_filt = lats[valid]
+    #thickness = thickness[valid,:]
+    #X_filt = X[valid,:]    
+    #Y_filt = Y[valid,:]
+    #lats_filt = lats[valid]
 
 
     forcing, vort_adv_term, temp_adv_term, sutcliffe_trenberth_term, Qvec_term, Qx, Qy, sigma, temp_adv, vort_adv = wm.compute_qg_forcing_latlon(uin, vin, tin, thickness, np.array(lats_filt), np.array(lons), parr, f0, dp, R=287.0, a=6.371e6)
@@ -366,14 +353,14 @@ if ( (plot_option == 18) ):
     tin = np.array(dataset['t']).squeeze()
 
     # Polar filter
-    valid = np.abs(lats < 85.5)
+    #valid = np.abs(lats < 85.5)
     uin = uin[:, valid, :]
     vin = vin[:, valid, :]
     tin = tin[:, valid, :]
-    thickness = thickness[valid,:]
-    X_filt = X[valid,:]    
-    Y_filt = Y[valid,:]
-    lats_filt = lats[valid]
+    #thickness = thickness[valid,:]
+    #X_filt = X[valid,:]    
+    #Y_filt = Y[valid,:]
+    #lats_filt = lats[valid]
 
     forcing, vort_adv_term, diff_temp_adv_term, sigma, temp_adv, vort_adv = wm.compute_qg_HeightTendency_latlon(uin, vin, tin, np.array(lats_filt), np.array(lons), parr, f0, dp, R=287.0, a=6.371e6)
 
@@ -399,6 +386,11 @@ if plot_option == 19:
     vin = np.array(dataset['v']).squeeze()
     tin = np.array(dataset['t']).squeeze()
 
+    # Polar filter
+    uin = uin[:, valid, :]
+    vin = vin[:, valid, :]
+    tin = tin[:, valid, :]
+    temps_mainlevel = temps_mainlevel[valid,:]
 
     phPa = dataset['pressure_level']
     zindex = np.where(phPa == pressure_level_options[0])
@@ -406,7 +398,7 @@ if plot_option == 19:
     vin_level = vin[zindex,:,:].squeeze()
     tin_level = tin[zindex,:,:].squeeze()
 
-    lat_rad = np.deg2rad(lats)
+    lat_rad = np.deg2rad(lats_filt)
     lon_rad = np.deg2rad(lons)
     dphi = np.gradient(lat_rad)        # (ny)
     dlambda = np.gradient(lon_rad)     # (nx)
@@ -425,20 +417,30 @@ if plot_option == 19:
     dphi_3d = np.tile(expanded3, (nz, 1, nx)) # Shape: (nz, ny, nx)     
     a=6.371e6
 
-    dT_dx = ((np.roll(tin, -1, axis=2) - np.roll(tin, 1, axis=2)) / (
-            2 * a * cosphi_2d * dlambda_3d
-        ))
-    dT_dy = ((np.roll(tin, -1, axis=1) - np.roll(tin, 1, axis=1)) / (
-            2 * a * dphi_3d
-        ))
+
+    #dT_dx = ((np.roll(tin, -1, axis=2) - np.roll(tin, 1, axis=2)) / (
+    #        2 * a * cosphi_2d * dlambda_3d
+    #    ))
+    #dT_dy = ((np.roll(tin, -1, axis=1) - np.roll(tin, 1, axis=1)) / (
+    #        2 * a * dphi_3d
+    #    ))
+    
+    dx_3d = a * cosphi_2d * dlambda_3d
+    dy_3d = a * dphi_3d 
+
+    dT_dx = wm.d_dx_centered(tin,dx_3d)
+    dT_dy = wm.d_dy_centered(tin,dy_3d)
+    
+    # --- advection ---
+    temp_adv = -uin * dT_dx - vin * dT_dy
 
     dT_dx_level = dT_dx[zindex,:,:].squeeze()
     dT_dy_level = dT_dy[zindex,:,:].squeeze()
     # --- advection ---
     tempadv_level = -(uin_level * dT_dx_level) - (vin_level * dT_dy_level)
     tempadv_level = tempadv_level * 3600. # Convert to K/hr
-    for ii in range(0,-1): 
-        tempadv_level = ndimage.gaussian_filter(tempadv_level,3.75)
+    for ii in range(0,num_smoothing_iterations): 
+        tempadv_level = ndimage.gaussian_filter(tempadv_level,smoothing_level)
     
     
 
@@ -446,7 +448,7 @@ if plot_option == 19:
 absv_mainlevel = np.array(absv_mainlevel)
 slp = np.array(slp_in)
 for ii in range(0,num_smoothing_iterations): 
-    absv_mainlevel = ndimage.gaussian_filter(absv_mainlevel,0.75)
+    absv_mainlevel = ndimage.gaussian_filter(absv_mainlevel,smoothing_level)
 
 
 if ( (plot_option == 13) or (plot_option == 14) ):
@@ -455,9 +457,9 @@ if ( (plot_option == 13) or (plot_option == 14) ):
     shearing_deformation = np.array(results['B'])*10**5
     total_deformation = np.array(results['D'])*10**5
     for ii in range(0,num_smoothing_iterations): 
-        stretching_deformation = ndimage.gaussian_filter(stretching_deformation,0.75)
-        shearing_deformation = ndimage.gaussian_filter(shearing_deformation,0.75)
-        total_deformation = ndimage.gaussian_filter(total_deformation,0.75)
+        stretching_deformation = ndimage.gaussian_filter(stretching_deformation,smoothing_level)
+        shearing_deformation = ndimage.gaussian_filter(shearing_deformation,smoothing_level)
+        total_deformation = ndimage.gaussian_filter(total_deformation,smoothing_level)
 
 
 # Convert wind to knots
@@ -498,9 +500,10 @@ else:
 fig = plt.figure(figsize=(14., 14./golden), dpi=128)  
 ax = fig.add_axes([0.1, 0.1, 0.8, 0.8],projection=proj)
 ax.add_feature(cfeature.LAND, facecolor='beige', edgecolor='black')
-ax.add_feature(cfeature.OCEAN, facecolor='skyblue')
+#ax.add_feature(cfeature.OCEAN, facecolor='skyblue')
 ax.add_feature(cfeature.COASTLINE,linewidth=1)
 ax.add_feature(cfeature.STATES, linewidth=1)
+gl = ax.gridlines(draw_labels=True, linewidth=2, color='gray', alpha=0.5, linestyle='-')
 
 
 # Contour plots
@@ -521,24 +524,18 @@ if plot_option == 2:
 if plot_option == 3:
     cntrs1 = np.arange(4020,5400,30)
     cntrs2 = np.arange(5430,5800,30)    
-
     cntrs3 = np.arange(5040,6000,60)
 
-
-    contour = ax.contour(lons, lats, thickness, levels=cntrs1,
+    contour = ax.contour(lons, lats_filt, thickness, levels=cntrs1,
                      colors='blue', linestyles='dashed',transform=ccrs.PlateCarree())
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
-    contour = ax.contour(lons, lats, thickness, levels=[5400],
+    contour = ax.contour(lons, lats_filt, thickness, levels=[5400],
                      colors='blue', linestyles='solid',transform=ccrs.PlateCarree())
     ax.clabel(contour, [5400], inline=False, inline_spacing = 0.01, fontsize=contour_fontsize)
-    contour = ax.contour(lons, lats, thickness, levels=cntrs2,
+    contour = ax.contour(lons, lats_filt, thickness, levels=cntrs2,
                      colors='red', linestyles='dashed',transform=ccrs.PlateCarree())
     ax.clabel(contour, cntrs2, colors='black', inline=False, inline_spacing=0.01,fontsize=contour_fontsize) 
     
-
-    #contour = ax.contour(lons, lats, heights_mainlevel, levels=cntrs3,
-    #                 colors='black', linestyles='solid', transform=ccrs.PlateCarree())
-    #ax.clabel(contour, cntrs3, colors='green', inline=False, inline_spacing=0.01,fontsize=contour_fontsize)
 
 if plot_option == 4:
     overlay_windbarbs = False
@@ -580,15 +577,25 @@ if plot_option == 8:
     ax.clabel(contour, cntrs1, inline=False, inline_spacing=0.01,fontsize=contour_fontsize)
 if plot_option == 9:
     overlay_windbarbs = True
+
+    cmin = 5
+    cmax = 20  
+    cint = 0.5
+    cntrs1 = np.arange(cmin,cmax+cint,cint)
    
-    cf = ax.contourf(lons, lats, absv_mainlevel, levels=np.arange(5, 50, 5), cmap="gist_heat_r", transform=ccrs.PlateCarree())
+    cf = ax.contourf(lons, lats, absv_mainlevel.squeeze(), levels=cntrs1, cmap="gist_heat_r", transform=ccrs.PlateCarree())
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     cbar.set_label("500 mb Vorticity (1/s)")
 if plot_option == 10:
     overlay_windbarbs = True
-   
-    cf = ax.contourf(lons, lats, absv_mainlevel, levels=np.arange(5, 50, 5), cmap="gist_heat_r", transform=ccrs.PlateCarree())
+
+    cmin = 5
+    cmax = 20  
+    cint = 0.5
+    cntrs1 = np.arange(cmin,cmax+cint,cint)
+
+    cf = ax.contourf(lons, lats, absv_mainlevel.squeeze(), levels=cntrs1, cmap="gist_heat_r", transform=ccrs.PlateCarree())
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     cbar.set_label("700 mb Vorticity (1/s)")
@@ -596,33 +603,36 @@ if plot_option == 10:
     cntrs1 = np.arange(4020,5400,30)
     cntrs2 = np.arange(5430,5800,30)    
 
-    contour = ax.contour(lons, lats, thickness, levels=cntrs1,
+    contour = ax.contour(lons, lats_filt, thickness, levels=cntrs1,
                      colors='blue', linestyles='dashed',transform=ccrs.PlateCarree())
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
-    contour = ax.contour(lons, lats, thickness, levels=[5400],
+    contour = ax.contour(lons, lats_filt, thickness, levels=[5400],
                      colors='blue', linestyles='solid',transform=ccrs.PlateCarree())
     ax.clabel(contour, [5400], inline=False, inline_spacing = 0.01, fontsize=contour_fontsize)
-    contour = ax.contour(lons, lats, thickness, levels=cntrs2,
+    contour = ax.contour(lons, lats_filt, thickness, levels=cntrs2,
                      colors='red', linestyles='dashed',transform=ccrs.PlateCarree())
     ax.clabel(contour, cntrs2, colors='black', inline=False, inline_spacing=0.01,fontsize=contour_fontsize) 
 if plot_option == 11:
     overlay_windbarbs = True
     temps700_degC = temps_mainlevel - 273.15
-    cntrs1 = np.arange(-20,20,1)
+    cntrs1 = np.arange(-40,20,1)
     
     cf = ax.contourf(lons, lats, temps700_degC, levels=cntrs1, cmap="RdBu_r", transform=ccrs.PlateCarree())
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
-    cbar.set_label(r"700 hPa temperature ($^{\circ}$C)")
+    cbar.set_label(r"700-hPa temperature ($^{\circ}$C)")
 if plot_option == 12:
     overlay_windbarbs = True
    
-    cntrs1 = np.arange(2700,3330,30)
+    cmin = 2700
+    cmax = 3300 
+    cint = 30
+    cntrs1 = np.arange(cmin,cmax+cint,cint)
 
     cf = ax.contourf(lons, lats, heights_mainlevel, levels=cntrs1, cmap="RdBu_r", transform=ccrs.PlateCarree())
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
-    cbar.set_label("700 mb heights (m)")
+    cbar.set_label("700-hPa heights (m)")
 
     cntrs2 = np.arange(-60,40,2)   
     temps700_degC = temps_mainlevel - 273.15 
@@ -632,11 +642,13 @@ if plot_option == 12:
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
 if plot_option == 13:
     overlay_windbarbs = True   
-    um.filter_numeric_nans(total_deformation,100,100,'high')
 
-    cntrs1 = np.arange(10,71,5)
+    cmin = 2
+    cmax = 20
+    cint = 1
+    cntrs1 = np.arange(cmin,cmax+(cint/2),cint)
 
-    cf = ax.contourf(lons, lats, total_deformation, levels=cntrs1, cmap="viridis", transform=ccrs.PlateCarree())
+    cf = ax.contourf(lons, lats, total_deformation, levels=cntrs1, cmap="magma_r", transform=ccrs.PlateCarree())
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     cbar.set_label("Deformation (1/s)")
@@ -650,15 +662,16 @@ if plot_option == 13:
     ax.clabel(contour, colors='black',inline=False, inline_spacing = 0.001, fontsize=contour_fontsize)
 if plot_option == 14:
     overlay_windbarbs = True   
-    cmax = 6
-    um.filter_numeric_nans(fronto_unit,cmax,cmax,'high')
 
+    cmin = 0.2
+    cmax = 1.8
+    cint = 0.1
 
-    cntrs1 = np.arange(0.1,cmax+0.1,0.1)
+    cntrs1 = np.arange(cmin,cmax+cint,cint)
     cntrs2 = np.arange(10,71,5)
     cntrs3 = np.arange(-60,60,2)
 
-    cf = ax.contourf(lons, lats, fronto_unit, levels=cntrs1, cmap="hot_r", transform=ccrs.PlateCarree())
+    cf = ax.contourf(lons, lats, fronto_unit, levels=cntrs1, cmap="gist_heat_r", transform=ccrs.PlateCarree())
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     cbar.set_label("K / (100 km * 3 h)")
@@ -683,8 +696,8 @@ if plot_option == 15:
     vortadv_term_level = vortadv_term_level*scaling_factor
     tempadv_term_level = tempadv_term_level*scaling_factor
 
-    cmin = -5
-    cmax = 5
+    cmin = -4
+    cmax = 4
     cint = 0.2
   
     #mstats(forcing_level)
@@ -698,7 +711,6 @@ if plot_option == 15:
     cf = ax.contourf(lons, lats_filt, forcing_level, levels=cntrs1, cmap="RdBu_r", transform=ccrs.PlateCarree())
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
-    #cbar.set_label("x 10^-12 Pa s-1 m-1")
     cbar.set_label("x 10^-17 Pa-1 s-3")
    
     contour = ax.contour(lons, lats_filt, tempadv_term_level, levels=cntrs2[np.where(cntrs2>0)],
@@ -715,9 +727,9 @@ if plot_option == 16:
     
     sutcliffe_trenberth_term_level = sutcliffe_trenberth_term_level*scaling_factor
 
-    cmin = -2.5
-    cmax = 2.5
-    cint = 0.1
+    cmin = -4
+    cmax = 4
+    cint = 0.2
     sutcliffe_trenberth_term_level = um.filter_numeric_nans(sutcliffe_trenberth_term_level,cmax,cmax,'high')
     sutcliffe_trenberth_term_level = um.filter_numeric_nans(sutcliffe_trenberth_term_level,cmin,cmin,'low')
   
@@ -737,9 +749,9 @@ if plot_option == 17:
     
     Qvec_term_level = Qvec_term_level*scaling_factor
 
-    cmin = -2.5
-    cmax = 2.5
-    cint = 0.1
+    cmin = -4
+    cmax = 4
+    cint = 0.2
     Qvec_term_level = um.filter_numeric_nans(Qvec_term_level,cmax,cmax,'high')
     Qvec_term_level = um.filter_numeric_nans(Qvec_term_level,cmin,cmin,'low')
 
@@ -766,7 +778,7 @@ if plot_option == 17:
     skip = 6
     cff = ax.quiver(X_filt[::skip, ::skip], Y_filt[::skip, ::skip],
            Qx_level[::skip, ::skip], Qy_level[::skip, ::skip],
-           color='black', transform=ccrs.PlateCarree(),scale=2e-11)
+           color='black', pivot='tip',transform=ccrs.PlateCarree(),scale=2e-11)
 if plot_option == 18:
     overlay_windbarbs = True
     scaling_factor = 10**13
@@ -774,17 +786,17 @@ if plot_option == 18:
     vortadv_term_level = vortadv_term_level*scaling_factor
     diff_tempadv_term_level = diff_tempadv_term_level*scaling_factor
 
-    cmin = -5
-    cmax = 5
+    cmin = -4
+    cmax = 4
     cint = 0.2
   
     for ii in range(0,num_smoothing_iterations): 
-        forcing_level = ndimage.gaussian_filter(forcing_level,0.75)
-        vortadv_term_level = ndimage.gaussian_filter(vortadv_term_level,0.75)
-        diff_tempadv_term_level = ndimage.gaussian_filter(diff_tempadv_term_level,0.75)
+        forcing_level = ndimage.gaussian_filter(forcing_level,smoothing_level)
+        vortadv_term_level = ndimage.gaussian_filter(vortadv_term_level,smoothing_level)
+        diff_tempadv_term_level = ndimage.gaussian_filter(diff_tempadv_term_level,smoothing_level)
   
     cntrs1 = np.arange(cmin,cmax+cint,cint)
-    cint2 = 3*cint
+    cint2 = 2*cint
     cntrs2 = np.arange(cmin,cmax+cint2,cint2)
 
     cf = ax.contourf(lons, lats_filt, forcing_level, levels=cntrs1, cmap="RdBu_r", transform=ccrs.PlateCarree())
@@ -803,7 +815,10 @@ if plot_option == 18:
 if plot_option == 19:
     overlay_windbarbs = True
 
-    cntrs1 = np.arange(-4,4,0.1)
+    cmin = -1.5
+    cmax = 1.5
+    cint = 0.1
+    cntrs1 = np.arange(cmin,cmax+cint,cint)
 
     cf = ax.contourf(lons, lats_filt, tempadv_level, levels=cntrs1, cmap="RdBu_r", transform=ccrs.PlateCarree())
     # Add colorbar
@@ -819,7 +834,10 @@ if plot_option == 19:
 if plot_option == 20:
     overlay_windbarbs = True
 
-    cntrs1 = np.arange(1,3.6,0.05)
+    cmin = 1
+    cmax = 5
+    cint = 0.1
+    cntrs1 = np.arange(cmin,cmax+cint,cint)
 
     sigma_level = sigma_level*10**6
 
@@ -829,7 +847,8 @@ if plot_option == 20:
     cbar.set_label("700-hPa Sigma (*10^-6 K kg-2 m^4 s^2)")
 
     cntrs2 = np.arange(-60,40,2)   
-    temps700_degC = temps_mainlevel - 273.15 
+    temps700_degC = temps_mainlevel - 273.15
+    temps700_degC = temps700_degC[valid,:] 
 
     contour = ax.contour(lons, lats_filt, temps700_degC, levels=cntrs2,
                      colors='red', linestyles='dashed',transform=ccrs.PlateCarree())

@@ -39,7 +39,7 @@ windbarb_pressure_level = 700 # If overlay_windbarbs = True, then this is the pr
 barb_interval = 20 # interval for wind barbs; only used if overlay_windbarbs = True
 num_smoothing_iterations = 1 # Number of smoothings passes to make field more synoptic-scale
 Lsmooth = 200 # Smoothing length scale in km
-smoothing_level = Lsmooth/(dx/1000.) # sigma = sigma = number of grid points; if dx is 20 km, this is equivalent to 100 km smoothing
+smoothing_level = Lsmooth/(dx/1000.) # sigma = L/dx
 title_fontsize = 14
 label_fontsize = 14
 contour_fontsize = 10
@@ -54,19 +54,19 @@ imagedir = '/Users/scavallo/Documents/scripts/python_scripts/images/'
 #figname_prefix = f"gfs_1000:500thickness_cart_"
 #figname_prefix = f"gfs_850hPaTemp_cart_"
 #figname_prefix = f"gfs_700hPa_ghgt_temp_wind_cart_"
-#figname_prefix = f"gfs_qomegaTraditional_700mb_cart_"
+figname_prefix = f"gfs_qomegaTraditional_700mb_cart_"
 #figname_prefix = f"gfs_qomegaSutcliffeTrenberth_650mb_cart_"
 #figname_prefix = f"gfs_qomegaQvec_700mb_cart_"
 #figname_prefix = f"gfs_qheighttendency_500mb_cart_"
 #figname_prefix = f"gfs_500ghgt_slp_cart_"
 #figname_prefix = f"era5_850tadv_temp_cart_"
 #figname_prefix = f"era5_qgstaticstability_850mb_cart_"
-figname_prefix = "test_cartesian_regrid_"
+#figname_prefix = "test_cartesian_regrid_"
 
 # Generally do not change the setting below
 #proj_latlon = [45. , -100.] # Do not change 
 
-plot_option = 14 # 0 [not currently an option]
+plot_option = 15 # 0 [not currently an option]
                 # 1 for 500 mb heights, 
                 # 2 for 500 and 1000 mb heights, 
                 # 3 for 1000:500 mb thickness; 
@@ -757,7 +757,7 @@ if plot_option == 11:
     #cf = ax.contourf(xarg_plot_cnt, yarg_plot_cnt, temps700_degC, levels=cntrs1, cmap="RdBu_r", transform=transform)
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
-    cbar.set_label(r"700 hPa temperature ($^{\circ}$C)")
+    cbar.set_label(r"700-hPa temperature ($^{\circ}$C)")
 if plot_option == 12:
     overlay_windbarbs = True
 
@@ -796,7 +796,7 @@ if plot_option == 12:
     #cf = ax.contourf(xarg_plot_cnt, yarg_plot_cnt, heights_mainlevel, levels=cntrs1, cmap="RdBu_r", transform=transform_cnt)
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
-    cbar.set_label("700 mb heights (m)")
+    cbar.set_label("700-hPa heights (m)")
 
     cntrs2 = np.arange(-60,40,2)   
     temps700_degC = temps_mainlevel - 273.15 
@@ -808,8 +808,8 @@ if plot_option == 13:
     overlay_windbarbs = True   
 
     cmin = 2
-    cmax = 23
-    cint = 2
+    cmax = 20
+    cint = 1
     cntrs1 = np.arange(cmin,cmax+(cint/2),cint)
 
     if ( (plot_region == 'ARCTIC') or (plot_region == 'NHEM') ):
@@ -1094,7 +1094,7 @@ if plot_option == 17:
     skip = 6
     cff = ax.quiver(xarg_plot[::skip, ::skip], yarg_plot[::skip, ::skip],
            Qx_level[::skip, ::skip], Qy_level[::skip, ::skip],
-           color='black', transform=transform,scale=2e-11)
+           color='black', pivot='tip',transform=transform,scale=2e-11)
 if plot_option == 18:
     overlay_windbarbs = True
     scaling_factor = 10**14
