@@ -955,7 +955,7 @@ def _get_gradients(u, v, dx, dy):
     return dudx, dudy, dvdx, dvdy
 
 
-def d_dx_centered(f, dx_3d, axis=2):
+def d_dx_centered(f, dx_3d, wrap=False):
     """d/dx where x is longitude axis (axis=1). Returns same shape as f."""
     df = np.zeros_like(f)
     # interior points: central difference with local dx (dx varies with lon and lat)
@@ -963,13 +963,19 @@ def d_dx_centered(f, dx_3d, axis=2):
     # forward/backward on boundaries
     # central interior
     df[:,:, 1:-1] = (f[:,:, 2:] - f[:,:, :-2]) / (dx_3d[:,:, 2:] + dx_3d[:,:, :-2]) 
-    # first column (forward)
-    df[:,:, 0] = (f[:,:, 1] - f[:,:, 0]) / dx_3d[:,:, 0]
-    # last column (backward)
-    df[:,:, -1] = (f[:,:, -1] - f[:,:, -2]) / dx_3d[:,:, -1]
+    if wrap == False:
+        # first column (forward)
+        df[:,:, 0] = (f[:,:, 1] - f[:,:, 0]) / dx_3d[:,:, 0]
+        # last column (backward)
+        df[:,:, -1] = (f[:,:, -1] - f[:,:, -2]) / dx_3d[:,:, -1]
+    else:
+	    df[:,:, 0] = (f[:,:, 1] - f[:,:, -1]) / (dx_3d[:,:, 1] + dx_3d[:,:,-1])
+	    df[:,:, -1] = (f[:,:,0] - f[:,:, -2]) / (dx_3d[:,:, 0] + dx_3d[:,:,-2])
+    
+
     return df
 
-def d_dy_centered(f, dy_3d, axis=1):
+def d_dy_centered(f, dy_3d):
     """d/dy where y is latitude axis (axis=0). Returns same shape as f."""
     df = np.zeros_like(f)
     # interior central
@@ -2334,7 +2340,7 @@ def compute_qg_forcing_cartesian(
         vort_adv
     )
 
-def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, a=6.371e6):
+def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, a=6.371e6,wrap_longitudes=False):
     """
     Compute QG omega equation forcing on a latitude/longitude grid.
 
@@ -2422,38 +2428,14 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
         
         return dFdp
 
-    def d_dx_centered(f, dx_3d, axis=2):
-        """d/dx where x is longitude axis (axis=1). Returns same shape as f."""
-        df = np.zeros_like(f)
-        # interior points: central difference with local dx (dx varies with lon and lat)
-        # dx_2d has shape (nlat, nlon)
-        # forward/backward on boundaries
-        # central interior
-        df[:,:, 1:-1] = (f[:,:, 2:] - f[:,:, :-2]) / (dx_3d[:,:, 2:] + dx_3d[:,:, :-2]) 
-        # first column (forward)
-        df[:,:, 0] = (f[:,:, 1] - f[:,:, 0]) / dx_3d[:,:, 0]
-        # last column (backward)
-        df[:,:, -1] = (f[:,:, -1] - f[:,:, -2]) / dx_3d[:,:, -1]
-        return df
 
-    def d_dy_centered(f, dy_3d, axis=1):
-        """d/dy where y is latitude axis (axis=0). Returns same shape as f."""
-        df = np.zeros_like(f)
-        # interior central
-        # dy is 1D length nlat; expand to (nlat, nlon) by broadcasting
-        df[:,1:-1, :] = (f[:,2:, :] - f[:,:-2, :]) / (dy_3d[:,2:, :] + dy_3d[:,:-2, :]) 
-        # first row (forward)
-        df[:,0, :] = (f[:,1, :] - f[:,0, :]) / dy_3d[:,0, :]
-        # last row (backward)
-        df[:,-1, :] = (f[:,-1, :] - f[:,-2, :]) / dy_3d[:,-1, :]
-        return df
 
     def laplacian(F):
 
-    	dFdx = d_dx_centered(F,dx_3d)
+    	dFdx = d_dx_centered(F,dx_3d,wrap=wrap_longitudes)
     	dFdy = d_dy_centered(F,dy_3d)
 
-    	d2Fdx2 = d_dx_centered(dFdx,dx_3d)
+    	d2Fdx2 = d_dx_centered(dFdx,dx_3d,wrap=wrap_longitudes)
     	d2Fdy2 = d_dy_centered(dFdy,dy_3d)
 
     	return (d2Fdx2 +d2Fdy2)
@@ -2533,13 +2515,13 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
     print(np.nanmin(dx),np.nanmax(dx))
     
    # --- vorticity ---
-    zeta = d_dx_centered(v,dx_3d) - d_dy_centered(u,dy_3d)
+    zeta = d_dx_centered(v,dx_3d,wrap=wrap_longitudes) - d_dy_centered(u,dy_3d)
     
     # --- gradients ---
-    dzeta_dx = d_dx_centered(zeta,dx_3d)
+    dzeta_dx = d_dx_centered(zeta,dx_3d,wrap=wrap_longitudes)
     dzeta_dy = d_dy_centered(zeta+f,dy_3d)
 
-    dT_dx = d_dx_centered(T,dx_3d)
+    dT_dx = d_dx_centered(T,dx_3d,wrap=wrap_longitudes)
     dT_dy = d_dy_centered(T,dy_3d)
     
     # --- advection ---
@@ -2585,13 +2567,13 @@ def compute_qg_forcing_latlon(u, v, T, thickness, lat, lon, p, f0, dp, R=287.0, 
     # First derivatives using the same operators used
     # elsewhere in compute_qg_forcing_latlon()
 
-    dudx = d_dx_centered(u,dx_3d)
+    dudx = d_dx_centered(u,dx_3d,wrap=wrap_longitudes)
     dudy = d_dy_centered(u,dy_3d)
 
-    dvdx = d_dx_centered(v,dx_3d)
+    dvdx = d_dx_centered(v,dx_3d,wrap=wrap_longitudes)
     dvdy = d_dy_centered(v,dy_3d)
 
-    dTdx = d_dx_centered(T,dx_3d)
+    dTdx = d_dx_centered(T,dx_3d,wrap=wrap_longitudes)
     dTdy = d_dy_centered(T,dy_3d)
 
     Qx = -(R / p_3d) * (dudx * dTdx + dvdx * dTdy)
@@ -2804,7 +2786,7 @@ def compute_qg_HeightTendency_cartesian(
         vort_adv
     )
 
-def compute_qg_HeightTendency_latlon(u, v, T, lat, lon, p, f0, dp, R=287.0, a=6.371e6):
+def compute_qg_HeightTendency_latlon(u, v, T, lat, lon, p, f0, dp, R=287.0, a=6.371e6,wrap_longitudes=False):
     """
     Compute QG Height Tendency equation terms on a latitude/longitude grid.
 
@@ -2891,46 +2873,19 @@ def compute_qg_HeightTendency_latlon(u, v, T, lat, lon, p, f0, dp, R=287.0, a=6.
         dFdp[-1,:,:] = (F[-1,:,:] - F[-2,:,:]) / (p[-1] - p[-2])
         
         return dFdp
-
-    def d_dx_centered(f, dx_3d, axis=2):
-        """d/dx where x is longitude axis (axis=1). Returns same shape as f."""
-        df = np.zeros_like(f)
-        # interior points: central difference with local dx (dx varies with lon and lat)
-        # dx_2d has shape (nlat, nlon)
-        # forward/backward on boundaries
-        # central interior
-        df[:,:, 1:-1] = (f[:,:, 2:] - f[:,:, :-2]) / (dx_3d[:,:, 2:] + dx_3d[:,:, :-2]) 
-        # first column (forward)
-        df[:,:, 0] = (f[:,:, 1] - f[:,:, 0]) / dx_3d[:,:, 0]
-        # last column (backward)
-        df[:,:, -1] = (f[:,:, -1] - f[:,:, -2]) / dx_3d[:,:, -1]
-        return df
-
-    def d_dy_centered(f, dy_3d, axis=1):
-        """d/dy where y is latitude axis (axis=0). Returns same shape as f."""
-        df = np.zeros_like(f)
-        # interior central
-        # dy is 1D length nlat; expand to (nlat, nlon) by broadcasting
-        df[:,1:-1, :] = (f[:,2:, :] - f[:,:-2, :]) / (dy_3d[:,2:, :] + dy_3d[:,:-2, :]) 
-        # first row (forward)
-        df[:,0, :] = (f[:,1, :] - f[:,0, :]) / dy_3d[:,0, :]
-        # last row (backward)
-        df[:,-1, :] = (f[:,-1, :] - f[:,-2, :]) / dy_3d[:,-1, :]
-        return df
-
   
     p_3d = np.zeros_like(T).astype('f')
     for kk in range(0,nz):
         p_3d[kk,:,:] = p[kk]
    
    # --- vorticity ---
-    zeta = d_dx_centered(v,dx_3d) - d_dy_centered(u,dy_3d)
+    zeta = d_dx_centered(v,dx_3d,wrap=wrap_longitudes) - d_dy_centered(u,dy_3d)
 
     # --- gradients ---
-    dzeta_dx = d_dx_centered(zeta,dx_3d)
+    dzeta_dx = d_dx_centered(zeta,dx_3d,wrap=wrap_longitudes)
     dzeta_dy = d_dy_centered(zeta+f,dy_3d)
 
-    dT_dx = d_dx_centered(T,dx_3d)
+    dT_dx = d_dx_centered(T,dx_3d,wrap=wrap_longitudes)
     dT_dy = d_dy_centered(T,dy_3d)
 
     # --- advection ---
@@ -3094,7 +3049,7 @@ def compute_deformation_latlon(u, v, lat, lon):
         # dx_2d has shape (nlat, nlon)
         # forward/backward on boundaries
         # central interior
-        df[:, 1:-1] = (f[:, 2:] - f[:, :-2]) / (dx_2d[:, 2:] + dx_2d[:, :-2]) * 2.0
+        df[:, 1:-1] = (f[:, 2:] - f[:, :-2]) / (dx_2d[:, 2:] + dx_2d[:, :-2]) 
         # first column (forward)
         df[:, 0] = (f[:, 1] - f[:, 0]) / dx_2d[:, 0]
         # last column (backward)
@@ -3107,7 +3062,7 @@ def compute_deformation_latlon(u, v, lat, lon):
         # interior central
         # dy is 1D length nlat; expand to (nlat, nlon) by broadcasting
         dy_2d = dy[:, None]  # shape (nlat,1)
-        df[1:-1, :] = (f[2:, :] - f[:-2, :]) / (dy_2d[2:, :] + dy_2d[:-2, :]) * 2.0
+        df[1:-1, :] = (f[2:, :] - f[:-2, :]) / (dy_2d[2:, :] + dy_2d[:-2, :]) 
         # first row (forward)
         df[0, :] = (f[1, :] - f[0, :]) / dy_2d[0, :]
         # last row (backward)

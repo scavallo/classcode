@@ -44,8 +44,8 @@ title_fontsize = 14
 label_fontsize = 14
 contour_fontsize = 10
 
-imagedir = '/Users/scavallo/Documents/scripts/python_scripts/images/'
-#imagedir = '/Users/scavallo/Documents/Work/Research/Students/Will_Durbin/images/'
+#imagedir = '/Users/scavallo/Documents/scripts/python_scripts/images/'
+imagedir = '/Users/scavallo/Documents/Work/Research/Students/Will_Durbin/images/'
 #figname_prefix = f"gfs_700t_700ghgt_cart_" 
 #figname_prefix = f"gfs_1000ghgt_500ghgt_cart_"
 #figname_prefix = f"gfs_850temperature_850wind_cart_"
@@ -54,19 +54,19 @@ imagedir = '/Users/scavallo/Documents/scripts/python_scripts/images/'
 #figname_prefix = f"gfs_1000:500thickness_cart_"
 #figname_prefix = f"gfs_850hPaTemp_cart_"
 #figname_prefix = f"gfs_700hPa_ghgt_temp_wind_cart_"
-figname_prefix = f"gfs_qomegaTraditional_700mb_cart_"
-#figname_prefix = f"gfs_qomegaSutcliffeTrenberth_650mb_cart_"
+#figname_prefix = f"gfs_qomegaTraditional_700mb_cart_"
+#figname_prefix = f"gfs_qomegaSutcliffeTrenberth_700mb_cart_"
 #figname_prefix = f"gfs_qomegaQvec_700mb_cart_"
 #figname_prefix = f"gfs_qheighttendency_500mb_cart_"
 #figname_prefix = f"gfs_500ghgt_slp_cart_"
-#figname_prefix = f"era5_850tadv_temp_cart_"
+figname_prefix = f"era5_700tadv_temp_cart_"
 #figname_prefix = f"era5_qgstaticstability_850mb_cart_"
 #figname_prefix = "test_cartesian_regrid_"
 
 # Generally do not change the setting below
 #proj_latlon = [45. , -100.] # Do not change 
 
-plot_option = 15 # 0 [not currently an option]
+plot_option = 19 # 0 [not currently an option]
                 # 1 for 500 mb heights, 
                 # 2 for 500 and 1000 mb heights, 
                 # 3 for 1000:500 mb thickness; 
@@ -452,7 +452,7 @@ if ( (plot_option == 18) or (plot_option == 19) ):
     print('forcing min/max:',np.nanmin(forcing_level),np.nanmax(forcing_level))
     print('forcing abs max:',np.nanmax(np.abs(forcing_level)))
 
-    tempadv_level *= 3600.
+    tempadv_level = tempadv_level*3600.
     
 
 absv_mainlevel = np.array(absv_mainlevel)
@@ -1097,14 +1097,14 @@ if plot_option == 17:
            color='black', pivot='tip',transform=transform,scale=2e-11)
 if plot_option == 18:
     overlay_windbarbs = True
-    scaling_factor = 10**14
+    scaling_factor = 10**13
     forcing_level = forcing_level*scaling_factor
     vortadv_term_level = vortadv_term_level*scaling_factor
     diff_tempadv_term_level = diff_tempadv_term_level*scaling_factor
 
-    cmin = -16
-    cmax = 16
-    cint = 1
+    cmin = -4
+    cmax = 4
+    cint = 0.2
   
   
     cntrs1 = np.arange(cmin,cmax+cint,cint)
@@ -1141,7 +1141,7 @@ if plot_option == 18:
     #cf = ax.contourf(xarg_plot, yarg_plot, forcing_level, levels=cntrs1, cmap="RdBu_r", transform=transform)
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
-    cbar.set_label("x 10^14 s-3")
+    cbar.set_label("x 10^13 s-3")
    
     contour = ax.contour(xarg_plot_cnt, yarg_plot_cnt, diff_tempadv_term_level, levels=cntrs2[np.where(cntrs2>0)],
                      colors='blue', linestyles='dashed',transform=transform_cnt)
@@ -1154,10 +1154,11 @@ if plot_option == 18:
 if plot_option == 19:
     overlay_windbarbs = True
 
-    cmin = -4
-    cmax = 4
+    cmin = -1.5
+    cmax = 1.5
     cint = 0.1
-    cntrs1 = np.arange(-cmin,cmax,cint)
+    cntrs1 = np.arange(cmin,cmax+cint,cint)
+    mstats(tempadv_level)
 
     if ( (plot_region == 'ARCTIC') or (plot_region == 'NHEM') ):
         cf = ax.pcolormesh(
@@ -1177,7 +1178,7 @@ if plot_option == 19:
             xarg_plot,
             yarg_plot,
             tempadv_level,
-            vmin=-cmax,
+            vmin=-cmin,
             vmax=cmax,
             shading='auto',
             cmap='RdBu_r',
@@ -1186,7 +1187,6 @@ if plot_option == 19:
     else:
         cf = ax.contourf(xarg_plot, yarg_plot, tempadv_level, levels=cntrs1, cmap="RdBu_r",extend='both',transform=transform)
 
-    #cf = ax.contourf(xarg_plot, yarg_plot, tempadv_level, levels=cntrs1, cmap="RdBu_r", transform=transform)
     # Add colorbar
     cbar = plt.colorbar(cf, orientation="horizontal", pad=0.05)
     cbar.set_label("700-hPa temperature advection (K/hr)")
@@ -1327,7 +1327,7 @@ if plot_option == 16:
 if plot_option == 17:
     ax.set_title(f"{str(plot_pressure_levels[0])}-hPa QG Ascent from Q-vector Form (color fill) (*10^-17 Pa s-3)\n {analysis_time_title}\n  {valid_time_title} (Forecast hour {forecast_hour})", fontsize=14)
 if plot_option == 18:
-    ax.set_title(f"{str(plot_pressure_levels[0])}-hPa QG-$\chi$ RHS (color fill; reds = $\chi<0$) (*10^-14 s-3), diff. TADV (Dashed blue = $\chi < 0$), and $\zeta_a$ adv. (Solid red = $\chi < 0$)\n {analysis_time_title}\n  {valid_time_title} (Forecast hour {forecast_hour})", fontsize=14)
+    ax.set_title(f"{str(plot_pressure_levels[0])}-hPa QG-$\chi$ RHS (color fill; reds = $\chi<0$) (*10^-13 s-3), diff. TADV (Dashed blue = $\chi < 0$), and $\zeta_a$ adv. (Solid red = $\chi < 0$)\n {analysis_time_title}\n  {valid_time_title} (Forecast hour {forecast_hour})", fontsize=14)
 if plot_option == 19:
     ax.set_title(f"{str(plot_pressure_levels[0])}-hPa temperature advection (color fill) (K hr-1), temperature (Dashed red) (degC), and wind (barbs)\n {analysis_time_title}\n  {valid_time_title} (Forecast hour {forecast_hour})", fontsize=14)
 if plot_option == 20:

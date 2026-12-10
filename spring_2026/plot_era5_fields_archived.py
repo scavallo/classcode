@@ -28,7 +28,7 @@ forecast_hour = '000'
 
 # Custom options
 overlay_windbarbs = True
-plot_region = 'CONUS' # CONUS, NAMERICA, NHEM, or ARCTIC
+plot_region = 'NHEM' # CONUS, NAMERICA, NHEM, or ARCTIC
 plot_pressure_levels = [700,500,900] #[main_level, upper_level, lower_level] 
 windbarb_pressure_level = 700 # If overlay_windbarbs = True, then this is the pressure level for wind barbs that are plotted
 barb_interval = 10 # interval for wind barbs; only used if overlay_windbarbs = True
@@ -59,7 +59,7 @@ imagedir = '/Users/scavallo/Documents/scripts/python_scripts/images/'
 #figname_prefix = f"era5_qgstaticstability_700mb_latlon_"
 figname_prefix = "test_latlon"
 
-plot_option = 16 # 0 [not currently a valid option],
+plot_option = 15 # 0 [not currently a valid option],
                 # 1 for 500 mb heights, 
                 # 2 for 500 and 1000 mb heights, 
                 # 3 for 1000:500 mb thickness; 
@@ -291,7 +291,7 @@ if ( (plot_option == 15) or (plot_option == 16) or (plot_option == 17) or (plot_
     #lats_filt = lats[valid]
 
 
-    forcing, vort_adv_term, temp_adv_term, sutcliffe_trenberth_term, Qvec_term, Qx, Qy, sigma, temp_adv, vort_adv = wm.compute_qg_forcing_latlon(uin, vin, tin, thickness, np.array(lats_filt), np.array(lons), parr, f0, dp, R=287.0, a=6.371e6)
+    forcing, vort_adv_term, temp_adv_term, sutcliffe_trenberth_term, Qvec_term, Qx, Qy, sigma, temp_adv, vort_adv = wm.compute_qg_forcing_latlon(uin, vin, tin, thickness, np.array(lats_filt), np.array(lons), parr, f0, dp, R=287.0, a=6.371e6,wrap_longitudes=True)
     zindex = np.where(phPa == pressure_level_options[0])
 
     forcing_level = forcing[zindex,:,:].squeeze()
@@ -305,15 +305,15 @@ if ( (plot_option == 15) or (plot_option == 16) or (plot_option == 17) or (plot_
 
 
     for ii in range(0,num_smoothing_iterations): 
-        forcing_level = ndimage.gaussian_filter(forcing_level,smoothing_level)
-        sigma_level = ndimage.gaussian_filter(sigma_level,smoothing_level)
-        vortadv_term_level = ndimage.gaussian_filter(vortadv_term_level,smoothing_level)
-        tempadv_term_level = ndimage.gaussian_filter(tempadv_term_level,smoothing_level)
-        sutcliffe_trenberth_term_level = ndimage.gaussian_filter(sutcliffe_trenberth_term_level,smoothing_level)
-        Qvec_term_level = ndimage.gaussian_filter(Qvec_term_level,smoothing_level)
-        sigma_level = ndimage.gaussian_filter(sigma_level,smoothing_level)
-        Qx_level = ndimage.gaussian_filter(Qx_level,smoothing_level)
-        Qy_level = ndimage.gaussian_filter(Qy_level,smoothing_level)
+        forcing_level = ndimage.gaussian_filter(forcing_level,sigma=(smoothing_level,smoothing_level),mode=('nearest','wrap'))
+        sigma_level = ndimage.gaussian_filter(sigma_level,sigma=(smoothing_level,smoothing_level),mode=('nearest','wrap'))
+        vortadv_term_level = ndimage.gaussian_filter(vortadv_term_level,sigma=(smoothing_level,smoothing_level),mode=('nearest','wrap'))
+        tempadv_term_level = ndimage.gaussian_filter(tempadv_term_level,sigma=(smoothing_level,smoothing_level),mode=('nearest','wrap'))
+        sutcliffe_trenberth_term_level = ndimage.gaussian_filter(sutcliffe_trenberth_term_level,sigma=(smoothing_level,smoothing_level),mode=('nearest','wrap'))
+        Qvec_term_level = ndimage.gaussian_filter(Qvec_term_level,sigma=(smoothing_level,smoothing_level),mode=('nearest','wrap'))
+        sigma_level = ndimage.gaussian_filter(sigma_level,sigma=(smoothing_level,smoothing_level),mode=('nearest','wrap'))
+        Qx_level = ndimage.gaussian_filter(Qx_level,sigma=(smoothing_level,smoothing_level),mode=('nearest','wrap'))
+        Qy_level = ndimage.gaussian_filter(Qy_level,sigma=(smoothing_level,smoothing_level),mode=('nearest','wrap'))
 
     
     mstats(forcing_level)
@@ -362,7 +362,7 @@ if ( (plot_option == 18) ):
     #Y_filt = Y[valid,:]
     #lats_filt = lats[valid]
 
-    forcing, vort_adv_term, diff_temp_adv_term, sigma, temp_adv, vort_adv = wm.compute_qg_HeightTendency_latlon(uin, vin, tin, np.array(lats_filt), np.array(lons), parr, f0, dp, R=287.0, a=6.371e6)
+    forcing, vort_adv_term, diff_temp_adv_term, sigma, temp_adv, vort_adv = wm.compute_qg_HeightTendency_latlon(uin, vin, tin, np.array(lats_filt), np.array(lons), parr, f0, dp, R=287.0, a=6.371e6,wrap_longitudes=True)
 
     zindex = np.where(phPa == pressure_level_options[0])
 
@@ -372,10 +372,10 @@ if ( (plot_option == 18) ):
     sigma_level = sigma[zindex,:,:].squeeze()
 
     for ii in range(0,num_smoothing_iterations): 
-        forcing_level = ndimage.gaussian_filter(forcing_level,smoothing_level)
-        vortadv_term_level = ndimage.gaussian_filter(vortadv_term_level,smoothing_level)
-        diff_tempadv_term_level = ndimage.gaussian_filter(diff_tempadv_term_level,smoothing_level)
-        sigma_level = ndimage.gaussian_filter(sigma_level,smoothing_level)
+        forcing_level = ndimage.gaussian_filter(forcing_level,sigma=(smoothing_level,smoothing_level),mode=('nearest','wrap'))
+        vortadv_term_level = ndimage.gaussian_filter(vortadv_term_level,sigma=(smoothing_level,smoothing_level),mode=('nearest','wrap'))
+        diff_tempadv_term_level = ndimage.gaussian_filter(diff_tempadv_term_level,sigma=(smoothing_level,smoothing_level),mode=('nearest','wrap'))
+        sigma_level = ndimage.gaussian_filter(sigma_level,sigma=(smoothing_level,smoothing_level),mode=('nearest','wrap'))
 
     mstats(forcing_level)
     mstats(diff_tempadv_term_level)
@@ -440,7 +440,7 @@ if plot_option == 19:
     tempadv_level = -(uin_level * dT_dx_level) - (vin_level * dT_dy_level)
     tempadv_level = tempadv_level * 3600. # Convert to K/hr
     for ii in range(0,num_smoothing_iterations): 
-        tempadv_level = ndimage.gaussian_filter(tempadv_level,smoothing_level)
+        tempadv_level = ndimage.gaussian_filter(tempadv_level,sigma=smoothing_level)
     
     
 
@@ -448,7 +448,7 @@ if plot_option == 19:
 absv_mainlevel = np.array(absv_mainlevel)
 slp = np.array(slp_in)
 for ii in range(0,num_smoothing_iterations): 
-    absv_mainlevel = ndimage.gaussian_filter(absv_mainlevel,smoothing_level)
+    absv_mainlevel = ndimage.gaussian_filter(absv_mainlevel,sigma=smoothing_level)
 
 
 if ( (plot_option == 13) or (plot_option == 14) ):
@@ -457,9 +457,9 @@ if ( (plot_option == 13) or (plot_option == 14) ):
     shearing_deformation = np.array(results['B'])*10**5
     total_deformation = np.array(results['D'])*10**5
     for ii in range(0,num_smoothing_iterations): 
-        stretching_deformation = ndimage.gaussian_filter(stretching_deformation,smoothing_level)
-        shearing_deformation = ndimage.gaussian_filter(shearing_deformation,smoothing_level)
-        total_deformation = ndimage.gaussian_filter(total_deformation,smoothing_level)
+        stretching_deformation = ndimage.gaussian_filter(stretching_deformation,sigma=smoothing_level)
+        shearing_deformation = ndimage.gaussian_filter(shearing_deformation,sigma=smoothing_level)    
+        total_deformation = ndimage.gaussian_filter(total_deformation,sigma=smoothing_level)
 
 
 # Convert wind to knots
@@ -644,8 +644,8 @@ if plot_option == 13:
     overlay_windbarbs = True   
 
     cmin = 2
-    cmax = 20
-    cint = 1
+    cmax = 10
+    cint = 0.5
     cntrs1 = np.arange(cmin,cmax+(cint/2),cint)
 
     cf = ax.contourf(lons, lats, total_deformation, levels=cntrs1, cmap="magma_r", transform=ccrs.PlateCarree())
